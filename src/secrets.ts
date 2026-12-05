@@ -1,15 +1,15 @@
-/**
+﻿/**
  * inf512-v1 encryption of secret material at rest ("512-bit key material": AES-256-GCM /
  * AES-256-XTS+HMAC over HKDF-SHA-512 subkeys; reference implementation in third_party/inf512-v1,
  * frozen envelope, see SECURITY-ENCRYPTION.md).
  *
  * What flower-pollen protects, and how:
  *
- *   1. FP_MASTER_KEY (64 random bytes, hex or base64) — the deployment master key. It seals the
+ *   1. FP_MASTER_KEY (64 random bytes, hex or base64) вЂ” the deployment master key. It seals the
  *      Ed25519 command-signing key file at rest (GCM envelope in `ENC[INF5:...]` PEM form). API keys
  *      themselves are stored only as SHA-256 hashes today, so there is no key material to seal there;
  *      if recoverable credentials are ever added, store them through `sealSecret`.
- *   2. ENC_VOLUME_KEY (independent 64-byte key) — AES-256-XTS+HMAC sealing of the local SQLite
+ *   2. ENC_VOLUME_KEY (independent 64-byte key) вЂ” AES-256-XTS+HMAC sealing of the local SQLite
  *      database file (records, telemetry, ledger, alerts): the whole file is one envelope, keyed per
  *      file id, decrypted just before opening and resealed just after clean close. While the process
  *      runs, SQLite needs plaintext access (the server exposes no DB port; disk-at-rest is the threat).
@@ -170,7 +170,7 @@ function sizeTweak(plainLen: number): Uint8Array {
 export function openVolumeFile(path: string, data: Buffer): Buffer {
   const k = encVolumeKey();
   if (!k || !isInf5Xts(data)) return data;
-  return Buffer.from(openXts(k, VOL_INFO(path), new Uint8Array(data), sizeTweakForOpen(data)));
+  return Buffer.from(openXts(k, VOL_INFO(path), new Uint8Array(data)));
 }
 
 function isInf5Xts(d: Buffer): boolean {
@@ -188,3 +188,4 @@ function sizeTweakForOpen(envelope: Buffer): Uint8Array {
   const plainLen = Math.max(0, envelope.length - XTS_ENVELOPE_OVERHEAD);
   return tweakFromSector(BigInt(plainLen) ^ 0x464c4f57n);
 }
+

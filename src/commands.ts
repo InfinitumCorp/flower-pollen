@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Signed station commands.
  *
  * Every order the backend gives a Flower(TM) (launch, task, return, recall, abort) is an Ed25519-signed
@@ -79,7 +79,7 @@ export function loadOrCreateSigner(path?: string): Signer {
   const { privateKey } = generateKeyPairSync('ed25519');
   if (path) {
     mkdirSync(dirname(path), { recursive: true });
-    writeSigningKeyPem(path, privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    writeSigningKeyPem(path, String(privateKey.export({ type: 'pkcs8', format: 'pem' })),
       (p, data) => writeFileSync(p, data, { mode: 0o600 }));
   }
   return signerFrom(privateKey);
@@ -161,3 +161,5 @@ export function verifyCommand(publicKeyPem: string, cmd: SignedCommand,
   if (Date.parse(cmd.body.expiresAt) < (expect.at ?? new Date()).getTime()) return { ok: false, reason: 'expired' };
   return { ok: true };
 }
+
+
