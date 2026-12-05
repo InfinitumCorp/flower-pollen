@@ -12,8 +12,9 @@
  * before any flight use.
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign, verify, type KeyObject } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { readSigningKeyPem, writeSigningKeyPem } from './secrets.ts';
 import { type DB, all, one, run, now } from './db.ts';
 import { record } from './ledger.ts';
 import { notFound, conflict } from './errors.ts';
@@ -68,13 +69,18 @@ function signerFrom(privateKey: KeyObject): Signer {
   };
 }
 
-/** Loads the Ed25519 command key from `path`, creating it (mode 0600) on first run. No path = ephemeral key. */
+/**
+ * Loads the Ed25519 command key from `path`, creating it (mode 0600) on first run. No path = ephemeral
+ * key. The file is inf512-v1-sealed at rest when FP_MASTER_KEY is set (see src/secrets.ts); plaintext
+ * PEM written by older versions is accepted and resealed on the next save.
+ */
 export function loadOrCreateSigner(path?: string): Signer {
-  if (path && existsSync(path)) return signerFrom(createPrivateKey(readFileSync(path)));
+  if (path && existsSync(path)) return signerFrom(createPrivateKey(readSigningKeyPem(path)));
   const { privateKey } = generateKeyPairSync('ed25519');
   if (path) {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+    writeSigningKeyPem(path, privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      (p, data) => writeFileSync(p, data, { mode: 0o600 }));
   }
   return signerFrom(privateKey);
 }
