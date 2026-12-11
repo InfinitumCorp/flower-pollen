@@ -1,4 +1,4 @@
-import { openDb, tx } from './db.ts';
+import { closeDb, openDb, tx } from './db.ts';
 import { buildApp } from './app.ts';
 import { createApiKey, hasAnyKey } from './auth.ts';
 import { sweep } from './domain/missions.ts';
@@ -77,7 +77,8 @@ const shutdown = async () => {
   clearInterval(retention);
   if (px4.bridge) await px4.bridge.close();
   await app.close();
-  db.close();
+  // With ENC_VOLUME_KEY set, closeDb reseals the database to disk (inf512-v1 XTS+HMAC) before closing.
+  closeDb(db);
   process.exit(0);
 };
 process.on('SIGINT', shutdown);
