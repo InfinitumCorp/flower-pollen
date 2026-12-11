@@ -15,6 +15,8 @@ import {
 } from './auth.ts';
 import * as fleet from './domain/fleet.ts';
 import * as missions from './domain/missions.ts';
+import { createPx4Link, px4Status, removePx4Link } from './px4/links.ts';
+import type { Px4Bridge } from './px4/bridge.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -73,6 +75,11 @@ export interface AppOptions {
   ca?: X509Certificate;
   /** Serve HTTPS (Node TLS options). Use requestCert: true to accept station client certificates. */
   https?: Record<string, unknown>;
+  /**
+   * PX4 link policy. `allowRemote` is fixed at process start (FP_PX4_ALLOW_REMOTE).
+   * `bridge` is set when FP_PX4_ENABLED=1; the same object is mutated once the sockets are up.
+   */
+  px4?: { allowRemote: boolean; bridge: Px4Bridge | null };
 }
 
 const MAX_REPLAY = 10_000;
@@ -96,6 +103,7 @@ function eventStation(db: DB, e: LedgerEvent): string | null | undefined {
 export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 4 * 1024 * 1024, ...(opts.https ? { https: opts.https as any } : {}) }) as unknown as FastifyInstance;
   if (opts.signer) attachSigner(db, opts.signer);
+  const px4 = opts.px4 ?? { allowRemote: false, bridge: null };
   const ca = opts.ca ?? null;
 
   /** Fingerprint of a CA-verified client certificate on this connection, if any. */
@@ -452,6 +460,29 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const p = who(req, 'commander');
     const { fingerprint } = params({ fingerprint: z.string().regex(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/) }).parse(req.params);
     tx(db, () => revokeDeviceCert(db, actorOf(p), fingerprint));
+    return reply.status(204).send();
+  });
+
+  // ---- PX4 vehicles ----
+  // Binding a link does not arm or launch. Flight MAVLink is sent only for signed station
+  // commands, and only when the bridge is enabled. Agent keys cannot create links.
+  app.get('/v1/px4', async (req) => {
+    who(req, ...READERS);
+    return px4Status(db, px4);
+  });
+  app.post('/v1/px4/links', async (req, reply) => {
+    const p = who(req, 'commander', 'operator');
+    const b = z.object({
+      aircraftId: uuid,
+      endpoint: z.string().min(1).max(128),
+      systemId: z.number().int().min(1).max(254).optional(),
+    }).parse(req.body);
+    reply.status(201);
+    return createPx4Link(db, actorOf(p), b, px4.allowRemote);
+  });
+  app.delete('/v1/px4/links/:id', async (req, reply) => {
+    const p = who(req, 'commander', 'operator');
+    removePx4Link(db, actorOf(p), IdParam.parse(req.params).id);
     return reply.status(204).send();
   });
 

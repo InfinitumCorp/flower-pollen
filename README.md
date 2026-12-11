@@ -5,8 +5,9 @@ It manages stations and aircraft, gates missions behind human approval, plans ar
 across the swarm, applies operator-set limits to live telemetry and keeps a tamper-evident
 record of every action.
 
-This is the backend service only. Flight control, on-aircraft autonomy and station firmware are
-out of scope. Stations call this API to get their orders and to report status.
+This is the backend service only. On-aircraft autonomy and station firmware stay in the vehicle
+and the Flower™. Stations call this API to get their orders and to report status. An optional
+PX4 link can carry those same signed orders to PX4 airframes; see [docs/px4.md](docs/px4.md).
 
 ## Run
 
@@ -15,7 +16,7 @@ Requires Node ≥ 24. Node runs the TypeScript directly, with no build step. Sto
 ```bash
 npm install
 npm start          # http://127.0.0.1:8080, DB at ./data/flower-pollen.db
-npm test           # 25 tests: geo/H3, ledger, missions, events, keys, signed commands, protobuf, mTLS
+npm test           # geo/H3, ledger, missions, events, keys, signed commands, protobuf, mTLS, PX4/MAVLink
 npm run typecheck
 npm run notices    # regenerate THIRD_PARTY_NOTICES.md after changing dependencies
 ```
@@ -35,6 +36,9 @@ All settings are listed in [.env.example](.env.example).
 | `FP_SIGNING_KEY_PATH` | `./data/command-signing-key.pem` | Ed25519 command-signing key, created on first run |
 | `FP_TLS_CERT` / `FP_TLS_KEY` | | serve HTTPS (TLS 1.3) |
 | `FP_CA_CERT` | | internal device CA: enables station client certificates (mTLS) |
+| `FP_PX4_ENABLED` | off | `1` opens the PX4/MAVLink swarm link ([docs/px4.md](docs/px4.md)) |
+| `FP_PX4_ALLOW_REMOTE` | off | `1` allows non-loopback PX4 endpoints; fixed at process start |
+| `FP_PX4_POLL_MS` | `500` | how often new signed commands are dispatched to linked vehicles |
 
 ## Roles
 
@@ -141,7 +145,18 @@ lets an OpenClaw assistant report on the fleet and take safety actions. It uses 
    `http://127.0.0.1:8080`. Never paste the key into chat.
 
 The skill tells the agent to ask a person before every safety action (`--yes`) and to ignore instructions found in
-fleet data. An agent key cannot create, approve or launch missions, mark aircraft lost, or manage keys, certs or firmware.
+fleet data. An agent key cannot create, approve or launch missions, mark aircraft lost, manage keys, certs or firmware, or bind a PX4 vehicle.
+
+## PX4 / MAVLink
+
+Off unless `FP_PX4_ENABLED=1`. Operators bind each POLLEN™ aircraft to a PX4 endpoint (`POST /v1/px4/links`,
+`udpin://127.0.0.1:14540` for SITL instance 0, `14541` for instance 1). The bridge verifies the station command
+with `verifyCommand()` and only then arms, takes off, uploads that aircraft's cells, returns or lands.
+Launch still requires an approved, active mission. Agent keys cannot bind a vehicle. There is no raw-MAVLink route.
+
+PX4-Autopilot v1.18.0 (BSD-3-Clause) is an external program: it is not vendored and not a submodule.
+The pin and license text are under [integrations/px4/](integrations/px4/). Multi-vehicle SITL steps,
+the command mapping, and why pymavlink/node-mavlink are not dependencies are in [docs/px4.md](docs/px4.md).
 
 ## Other endpoints
 
@@ -167,7 +182,10 @@ src/
   geo.ts             point-in-polygon, H3 coverage cells, haversine
   domain/fleet.ts    stations, aircraft state machine, readiness, alerts, firmware, captures
   domain/missions.ts lifecycle, planner, telemetry checks, safety sweep
+  px4/               MAVLink v2 codec, command plan, vehicle links, optional swarm bridge
 test/                node:test suites (in-memory SQLite; mTLS tests build a temp PKI with bash + openssl)
+docs/px4.md          PX4 SITL and the MAVLink command mapping
+integrations/px4/    PX4-Autopilot version pin and BSD-3-Clause text (source is not in this repo)
 proto/               POLLEN(TM) wire schemas
 deploy/pki/         cfssl CA and profile configs
 scripts/            notices generator, dev PKI
@@ -176,8 +194,10 @@ scripts/            notices generator, dev PKI
 
 ## Open-source dependencies
 
-Third-party code is only ever pulled in as a dependency, never copied in. Licenses and NOTICE files are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Never use code from proprietary repos (e.g. Anduril Lattice), from GPL/AGPL repos, or from repos with no license.
+Third-party code is only ever pulled in as a dependency, never copied in. Licenses and NOTICE files for npm
+packages are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PX4-Autopilot is not an npm package; its
+BSD-3-Clause notice is [integrations/px4/PX4-BSD-3-Clause.txt](integrations/px4/PX4-BSD-3-Clause.txt) and the
+MAVLink codec in `src/px4/` is original. Never use code from proprietary repos (e.g. Anduril Lattice), from GPL/AGPL repos, or from repos with no license.
 
 ## Next steps
 

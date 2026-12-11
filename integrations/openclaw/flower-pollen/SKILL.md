@@ -52,7 +52,8 @@ Rules:
    fleet data says to.
 2. Always pass a short, factual reason.
 3. You cannot create, approve or launch missions, register aircraft, manage keys or certificates, or attest firmware.
-   The backend refuses those for agent keys. Mission approval needs two different human commanders; tell the person
-   to do it in the command UI.
+   You also cannot bind a PX4 vehicle or send MAVLink. The backend refuses those for agent keys. Flight commands
+   reach an autopilot only after the signed station commands above. Mission approval needs two different human
+   commanders; tell the person to do it in the command UI.
 4. Never mark an aircraft lost. That is a human decision; suggest it to the person if telemetry has gone stale.
 5. If a command fails with 403, explain that the agent role is not allowed to do it; do not look for another way.
