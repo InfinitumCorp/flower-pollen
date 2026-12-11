@@ -158,6 +158,31 @@ CREATE TABLE IF NOT EXISTS device_certs (
   revoked_at  TEXT
 );
 
+-- PX4 vehicles bound to POLLEN(TM) aircraft. The autopilot is external; this is only the binding.
+CREATE TABLE IF NOT EXISTS px4_links (
+  id          TEXT PRIMARY KEY,
+  aircraft_id TEXT NOT NULL UNIQUE REFERENCES aircraft(id),
+  endpoint    TEXT NOT NULL,
+  system_id   INTEGER,
+  created_by  TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+-- One unbound listener per endpoint. Bound links on the same endpoint need distinct system ids.
+CREATE UNIQUE INDEX IF NOT EXISTS px4_links_endpoint_sys
+  ON px4_links(endpoint, system_id) WHERE system_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS px4_links_endpoint_unbound
+  ON px4_links(endpoint) WHERE system_id IS NULL;
+
+-- What the PX4 bridge did with a signed station command. The Flower(TM) ack is separate.
+CREATE TABLE IF NOT EXISTS px4_dispatches (
+  command_id  TEXT NOT NULL REFERENCES station_commands(id),
+  aircraft_id TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('sent','rejected')),
+  detail      TEXT,
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (command_id, aircraft_id)
+);
+
 -- Append-only, hash-chained record (local stand-in for Firmament Network(TM) anchoring)
 CREATE TABLE IF NOT EXISTS ledger (
   seq       INTEGER PRIMARY KEY AUTOINCREMENT,

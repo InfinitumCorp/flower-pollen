@@ -4,6 +4,7 @@ import { createApiKey, hasAnyKey } from './auth.ts';
 import { sweep } from './domain/missions.ts';
 import { pruneTelemetry } from './domain/fleet.ts';
 import { loadOrCreateSigner } from './commands.ts';
+import { startPx4Bridge, type Px4Bridge } from './px4/bridge.ts';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -41,8 +42,16 @@ const https = FP_TLS_CERT && FP_TLS_KEY
   : undefined;
 if (ca && !https) console.warn('[warn] FP_CA_CERT is set but TLS is off: certificates can be registered but not used to authenticate');
 
-const app = buildApp(db, { logger: true, signer, ca, https });
-app.log.info({ keyId: signer.keyId, tls: !!https, mtls: !!(https && ca) }, 'command signing key loaded');
+const px4 = { allowRemote: process.env.FP_PX4_ALLOW_REMOTE === '1', bridge: null as Px4Bridge | null };
+const app = buildApp(db, { logger: true, signer, ca, https, px4 });
+if (process.env.FP_PX4_ENABLED === '1') {
+  px4.bridge = await startPx4Bridge(db, {
+    allowRemote: px4.allowRemote,
+    pollMs: Number(process.env.FP_PX4_POLL_MS ?? 500),
+    log: (obj, msg) => app.log.warn(obj, msg),
+  });
+}
+app.log.info({ keyId: signer.keyId, tls: !!https, mtls: !!(https && ca), px4: !!px4.bridge }, 'command signing key loaded');
 const timer = setInterval(() => {
   try {
     const r = sweep(db);
@@ -66,6 +75,7 @@ const retention = setInterval(() => {
 const shutdown = async () => {
   clearInterval(timer);
   clearInterval(retention);
+  if (px4.bridge) await px4.bridge.close();
   await app.close();
   db.close();
   process.exit(0);

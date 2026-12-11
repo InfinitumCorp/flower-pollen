@@ -1,0 +1,11 @@
+{
+  "name": "PX4-Autopilot",
+  "repository": "https://github.com/PX4/PX4-Autopilot",
+  "license": "BSD-3-Clause",
+  "licenseFile": "PX4-BSD-3-Clause.txt",
+  "tag": "v1.18.0",
+  "commit": "935addf1d6bec6e955b155494a52e7eb4b750eb3",
+  "vendored": false,
+  "submodule": false,
+  "note": "External autopilot and SITL runtime. The source tree is not copied into this repository and is not a git submodule. Clone the tag above when you want to run SITL. See docs/px4.md."
+}
