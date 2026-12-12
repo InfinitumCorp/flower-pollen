@@ -168,6 +168,8 @@ Stations post Livox, Ouster, Velodyne, or cartesian frames and multi-beam sonar 
 
 `POST /v1/maps/:id/publish` turns the map into the feeds ODIN° Command Core and >_ARGUS already ingest: ownship `position` reports (callsign = aircraft serial) and neutral obstacle `contact`s, plus ARGUS observation records with `is_potential_threat: false`. The voxel layer itself is `infinitum.pollen.map-layer.v1`. Command Core has no route for that document yet; see [docs/mapping.md](docs/mapping.md).
 
+Registration can polish a sweep with a point-to-plane step from Astrobee. A starved sensor raises one advisory after the cFS Health and Safety check-in countdown. `GET /v1/maps/:id/landing-site` suggests a flat patch. `GET /v1/maps/:id/ccsds` frames a map summary as CCSDS telemetry. Ports and the sources that were reviewed and left out are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Other endpoints
 
 `GET /v1/aircraft/:id/track?missionId=&limit=` returns an aircraft's recent telemetry, oldest first.

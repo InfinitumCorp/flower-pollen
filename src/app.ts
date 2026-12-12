@@ -621,6 +621,22 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     }).parse(req.body);
     return maps.ingestSonar(db, p, IdParam.parse(req.params).id, b);
   });
+  app.get('/v1/maps/:id/landing-site', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const q = z.object({
+      x: z.coerce.number().optional(), y: z.coerce.number().optional(), z: z.coerce.number().optional(),
+    }).parse(req.query);
+    const near = q.x === undefined ? null : { x: q.x, y: q.y ?? 0, z: q.z ?? 0 };
+    return maps.landingSite(db, id, near);
+  });
+  app.get('/v1/maps/:id/ccsds', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    return maps.mapPacket(db, id);
+  });
   app.post('/v1/maps/:id/fuse', async (req) => {
     const p = who(req, 'commander', 'operator');
     const b = z.object({ sourceMapId: uuid }).parse(req.body);

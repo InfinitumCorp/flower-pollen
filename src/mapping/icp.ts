@@ -249,6 +249,11 @@ export interface IcpOptions {
   maxIter?: number;
   maxDist?: number;
   minPairs?: number;
+  /**
+   * After point-to-point ICP, polish the translation with Astrobee's
+   * point-to-plane residual (normal · (source + t − target)).
+   */
+  pointToPlane?: boolean;
 }
 
 /**
@@ -305,5 +310,97 @@ export function icp(source: Point3[], target: Point3[], opts: IcpOptions = {}): 
       break;
     }
   }
+  if (opts.pointToPlane && pairs >= minPairs) {
+    const aligned = source.map((p) => applyRigid(rigid, p));
+    const polish = pointToPlaneTranslation(aligned, target, maxDist);
+    if (polish) {
+      rigid = { R: rigid.R, t: add(rigid.t, polish) };
+      fitness = Math.min(fitness, Math.hypot(polish.x, polish.y, polish.z));
+    }
+  }
   return { rigid, fitness, iterations, converged, pairs };
+}
+
+function solve3(A: number[][], b: number[]): number[] | null {
+  const m = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < 3; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < 3; r++) if (Math.abs(m[r][col]) > Math.abs(m[pivot][col])) pivot = r;
+    if (Math.abs(m[pivot][col]) < 1e-10) return null;
+    [m[col], m[pivot]] = [m[pivot], m[col]];
+    const div = m[col][col];
+    for (let c = col; c < 4; c++) m[col][c] /= div;
+    for (let r = 0; r < 3; r++) {
+      if (r === col) continue;
+      const f = m[r][col];
+      for (let c = col; c < 4; c++) m[r][c] -= f * m[col][c];
+    }
+  }
+  return [m[0][3], m[1][3], m[2][3]];
+}
+
+function smallestEigen(cov: number[]): Vec3 {
+  const { values, vectors } = jacobi(cov);
+  let k = 0;
+  if (values[1] < values[k]) k = 1;
+  if (values[2] < values[k]) k = 2;
+  return { x: vectors[k], y: vectors[3 + k], z: vectors[6 + k] };
+}
+
+/** Unit normal of the target patch around `at`, aimed toward `sensor`. */
+function normalAt(cloud: Vec3[], at: Vec3, sensor: Vec3): Vec3 | null {
+  const near = cloud
+    .map((p) => ({ p, d: (p.x - at.x) ** 2 + (p.y - at.y) ** 2 + (p.z - at.z) ** 2 }))
+    .filter((e) => e.d > 1e-12)
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 8);
+  if (near.length < 3) return null;
+  let cx = 0, cy = 0, cz = 0;
+  for (const e of near) { cx += e.p.x; cy += e.p.y; cz += e.p.z; }
+  cx /= near.length; cy /= near.length; cz /= near.length;
+  const c = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const e of near) {
+    const x = e.p.x - cx, y = e.p.y - cy, z = e.p.z - cz;
+    c[0] += x * x; c[1] += x * y; c[2] += x * z;
+    c[3] += y * x; c[4] += y * y; c[5] += y * z;
+    c[6] += z * x; c[7] += z * y; c[8] += z * z;
+  }
+  let n = smallestEigen(c);
+  const toward = { x: sensor.x - at.x, y: sensor.y - at.y, z: sensor.z - at.z };
+  if (n.x * toward.x + n.y * toward.y + n.z * toward.z < 0) n = { x: -n.x, y: -n.y, z: -n.z };
+  const len = Math.hypot(n.x, n.y, n.z) || 1;
+  return { x: n.x / len, y: n.y / len, z: n.z / len };
+}
+
+/**
+ * Translation that reduces Astrobee's point-to-plane residual
+ * `n · (source + t − target)`. In-plane slide is left to point-to-point ICP;
+ * a rank-deficient normal matrix is ridged so only the constrained axes move.
+ */
+export function pointToPlaneTranslation(source: Vec3[], target: Vec3[], maxDist: number, sensor?: Vec3): Vec3 | null {
+  const sensorAt = sensor ?? source.reduce((a, p) => add(a, p), { x: 0, y: 0, z: 0 });
+  const A = [[1e-6, 0, 0], [0, 1e-6, 0], [0, 0, 1e-6]];
+  const b = [0, 0, 0];
+  let used = 0;
+  for (const s of source) {
+    let best: Vec3 | null = null;
+    let bestD = maxDist * maxDist;
+    for (const q of target) {
+      const d = (q.x - s.x) ** 2 + (q.y - s.y) ** 2 + (q.z - s.z) ** 2;
+      if (d < bestD) { bestD = d; best = q; }
+    }
+    if (!best) continue;
+    const n = normalAt(target, best, sensorAt);
+    if (!n) continue;
+    const residual = n.x * (best.x - s.x) + n.y * (best.y - s.y) + n.z * (best.z - s.z);
+    A[0][0] += n.x * n.x; A[0][1] += n.x * n.y; A[0][2] += n.x * n.z;
+    A[1][0] += n.y * n.x; A[1][1] += n.y * n.y; A[1][2] += n.y * n.z;
+    A[2][0] += n.z * n.x; A[2][1] += n.z * n.y; A[2][2] += n.z * n.z;
+    b[0] += n.x * residual; b[1] += n.y * residual; b[2] += n.z * residual;
+    used++;
+  }
+  if (used < 6) return null;
+  const t = solve3(A, b);
+  if (!t || !t.every(Number.isFinite)) return null;
+  return { x: t[0], y: t[1], z: t[2] };
 }

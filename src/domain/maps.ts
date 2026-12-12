@@ -25,6 +25,9 @@ import { advise, type AvoidanceAdvisory, type BeamRange } from '../mapping/avoid
 import { toPcd, toPly, type ExportPoint } from '../mapping/export.ts';
 import { buildFeeds, clusterOccupied, type FeedBundle } from '../mapping/feeds.ts';
 import { publishBundle, type PublishTarget } from '../mapping/publish.ts';
+import { checkIn, freshMonitor } from '../mapping/fdir.ts';
+import { selectLandingSite, type LandingAdvisory } from '../mapping/landing.ts';
+import { POLLEN_MAP_APID, SEG_UNSEGMENTED, encodeSpacePacket } from '../mapping/ccsds.ts';
 
 const MAX_RANGE_M = 80;
 const MIN_RANGE_M = 0.15;
@@ -222,7 +225,7 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
     });
     if (input.register && prev) {
       const target: Point3[] = (JSON.parse(prev.points_json) as number[][]).map(([x, y, z]) => ({ x, y, z }));
-      const fit = icp(world, target, { maxDist: 1.5, minPairs: 8 });
+      const fit = icp(world, target, { maxDist: 1.5, minPairs: 8, pointToPlane: true });
       if (fit.pairs >= 8 && fit.fitness < 1) {
         pose = composePose(pose, fit.rigid);
         world = world.map((pt) => ({ ...applyRigid(fit.rigid, pt), intensity: pt.intensity }));
@@ -243,6 +246,7 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
     saveTree(db, mapId, tree);
     storeScan(db, mapId, input.aircraftId, pose, world);
     rememberSource(db, map, `lidar:${input.frame.vendor}:${input.frame.sensorId}`);
+    const monitor = noteSensor(db, aircraft, mapId, 'lidar', sensor.length >= 8);
     const llh = enuToLlh(originOf(map), pose);
     return {
       aircraftId: aircraft.id,
@@ -253,6 +257,7 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
       rays: inserted,
       occupied: tree.occupiedLeaves().length,
       registration,
+      monitor,
       ts: input.ts ?? now(),
     };
   });
@@ -261,6 +266,30 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
 function sonarHistory(db: DB, mapId: string, aircraftId: string): Map<string, number[]> {
   const rows = all(db, 'SELECT beam_id, ranges_json FROM sonar_windows WHERE map_id = ? AND aircraft_id = ?', mapId, aircraftId);
   return new Map(rows.map((r) => [r.beam_id as string, JSON.parse(r.ranges_json) as number[]]));
+}
+
+const SENSOR_CYCLES = 3;
+
+function noteSensor(db: DB, aircraft: Row, mapId: string, sensor: 'lidar' | 'sonar', healthy: boolean) {
+  const row = one(db, 'SELECT countdown, cycle_count FROM sensor_monitors WHERE map_id = ? AND aircraft_id = ? AND sensor = ?',
+    mapId, aircraft.id, sensor);
+  const prev = row ? { countdown: row.countdown as number, cycleCount: row.cycle_count as number } : freshMonitor(SENSOR_CYCLES);
+  const next = checkIn(prev, healthy);
+  run(db,
+    `INSERT INTO sensor_monitors (map_id, aircraft_id, sensor, countdown, cycle_count) VALUES (?,?,?,?,?)
+     ON CONFLICT(map_id, aircraft_id, sensor) DO UPDATE SET countdown = excluded.countdown, cycle_count = excluded.cycle_count`,
+    mapId, aircraft.id, sensor, next.state.countdown, next.state.cycleCount);
+  if (next.fault) {
+    const open = one(db, `SELECT 1 FROM alerts WHERE kind = 'sensor_fault' AND aircraft_id = ? AND acknowledged_at IS NULL`, aircraft.id);
+    if (!open) {
+      raiseAlert(db, {
+        kind: 'sensor_fault', severity: 'warning',
+        detail: `aircraft ${aircraft.serial} ${sensor} missed ${SENSOR_CYCLES} check-ins. Advisory only; no reset and no engagement.`,
+        aircraftId: aircraft.id, missionId: aircraft.mission_id, stationId: aircraft.station_id,
+      });
+    }
+  }
+  return { countdown: next.state.countdown, fault: next.fault };
 }
 
 function alertObstacle(db: DB, aircraft: Row, advisory: AvoidanceAdvisory) {
@@ -326,12 +355,14 @@ export function ingestSonar(db: DB, p: Principal, mapId: string, input: {
         mapId, input.aircraftId, '[]', poseJson(input.pose), now());
     }
     alertObstacle(db, aircraft, advisory);
+    const monitor = noteSensor(db, aircraft, mapId, 'sonar', filtered.some((f) => f.accepted));
     rememberSource(db, map, `sonar:${input.arrayId}`);
     return {
       aircraftId: aircraft.id,
       serial: aircraft.serial,
       filtered,
       advisory,
+      monitor,
       rays,
       occupied: tree.occupiedLeaves().length,
     };
@@ -389,6 +420,26 @@ function bundleFor(db: DB, id: string): FeedBundle {
     sources: JSON.parse(map.sources) as string[],
     time: now(),
   });
+}
+
+export function landingSite(db: DB, id: string, near: { x: number; y: number; z: number } | null): LandingAdvisory {
+  const map = mapRow(db, id);
+  const tree = loadTree(db, id, map.resolution_m);
+  const points = tree.occupiedLeaves().map((v) => tree.center(v.ix, v.iy, v.iz));
+  return selectLandingSite(points, near);
+}
+
+/** CCSDS telemetry packet for the current map. Command bit is clear. */
+export function mapPacket(db: DB, id: string): { hex: string; apid: number; command: false; octets: number } {
+  const map = mapRow(db, id);
+  const occupied = Number(one(db, 'SELECT COUNT(*) AS n FROM occupancy_voxels WHERE map_id = ? AND log_odds >= 0.4', id)!.n);
+  const payload = Buffer.from(`POLLEN map ${id} occupied=${occupied}`, 'utf8');
+  const seq = occupied & 0x3fff;
+  const packet = encodeSpacePacket({
+    version: 0, command: false, secondaryHeader: false, apid: POLLEN_MAP_APID,
+    sequenceFlags: SEG_UNSEGMENTED, sequenceCount: seq, payload,
+  });
+  return { hex: packet.toString('hex'), apid: POLLEN_MAP_APID, command: false, octets: packet.length };
 }
 
 export function mapFeeds(db: DB, id: string): FeedBundle {

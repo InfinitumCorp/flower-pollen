@@ -234,6 +234,16 @@ CREATE TABLE IF NOT EXISTS avoidance_advisories (
   PRIMARY KEY (map_id, aircraft_id)
 );
 
+-- Sensor check-in countdown (cFS HS rule). A fault here is an advisory, not a reset.
+CREATE TABLE IF NOT EXISTS sensor_monitors (
+  map_id      TEXT NOT NULL,
+  aircraft_id TEXT NOT NULL,
+  sensor      TEXT NOT NULL CHECK (sensor IN ('lidar','sonar')),
+  countdown   INTEGER NOT NULL,
+  cycle_count INTEGER NOT NULL,
+  PRIMARY KEY (map_id, aircraft_id, sensor)
+);
+
 -- What was handed to ODIN / ARGUS. The payload is the feed bundle, not a command.
 CREATE TABLE IF NOT EXISTS map_publications (
   id           TEXT PRIMARY KEY,

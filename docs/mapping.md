@@ -40,11 +40,13 @@ This follows the published log-odds idea (a hit and a miss as evidence). The oct
 
 ### Registration
 
-`icp()` is point-to-point ICP. The rigid step is a 3×3 SVD (Jacobi) of the cross-covariance, which is the Kabsch / Horn absolute-orientation solve. It converges when the motion is inside about one sweep voxel of the previous cloud, which is the frame-to-frame case. `splitFeatures()` labels edge and planar points from local curvature the way LOAM separates features. Pass a planar subset yourself when a single face is what you want to match; a corner needs the edges as well, so ingest runs ICP on the whole cloud.
+`icp()` is point-to-point ICP. The rigid step is a 3×3 SVD (Jacobi) of the cross-covariance, which is the Kabsch / Horn absolute-orientation solve. It converges when the motion is inside about one sweep voxel of the previous cloud, which is the frame-to-frame case. When `pointToPlane` is set (registration turns it on), a last translation step minimises Astrobee's point-to-plane residual `n · (source + t − target)`. That locks a floor or a wall along its normal; sliding along the surface stays with the point-to-point step. `splitFeatures()` labels edge and planar points from local curvature the way LOAM separates features. Pass a planar subset yourself when a single face is what you want to match; a corner needs the edges as well, so ingest runs ICP on the whole cloud.
 
 ### Sonar and avoidance
 
 A rig is any number of beams. Each return is rejected outside `[minRangeM, maxRangeM]` or when it jumps more than 4 m from the last accepted range. Otherwise it joins a short window. The value written into the map is the median of that window, unless the new sample is closer than the median — a landing beam that just got near is not smoothed back into clear air.
+
+`selectLandingSite()` fits a plane to each patch of the occupancy surface. Slope is the tilt of that plane, roughness is the RMS residual, relief is the peak-to-peak height. A patch over the limits is not offered. The result is an advisory (`GET /v1/maps/:id/landing-site`). Ingenuity and ALHAT flight code were not available under a license this repository can copy, so this selector is original.
 
 `advise()` reads the filtered ranges:
 
@@ -127,6 +129,28 @@ ARGUS has no HTTP server in the reference repo. `FP_ARGUS_OBSERVE_URL` is the de
 | `FP_ODIN_MAP_URL` | Optional. Only if ODIN grows a map-layer route |
 
 A failed call is `delivery: "failed"` on the publish response. The bundle is still stored. Retry with another publish. Delivery does not roll the mission back or forward.
+
+## Sensor check-in and CCSDS
+
+A LiDAR frame with fewer than eight points, or a sonar frame with no accepted return, is a missed check-in. The countdown is the cFS Health and Safety rule: reset on a healthy sample, decrement on a miss, one `sensor_fault` advisory when it reaches zero. The aircraft is not reset and the mission is not aborted. A later healthy sample rearms the countdown.
+
+`GET /v1/maps/:id/ccsds` frames a short map summary as a CCSDS space-packet telemetry primary header (cFE layout, command bit clear).
+
+Sources, paths, commits, and licenses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) under "Ported algorithms".
+
+## What was reviewed and not ported
+
+| Source | License | Why it stayed out |
+|---|---|---|
+| github.com/spacex (11 public repos) | mixed, several none | Kernels, a foosball table, Minecraft, Nagios. No mapping, sonar, or GNC. |
+| NeoGeographyToolkit/StereoPipeline (`pc_align`) | Apache-2.0 | C++ tool on top of the same ICP problem this service already solves. Not vendored. |
+| nasa/astrobee graph VIO, FPFH RANSAC | Apache-2.0 | Bound to PCL, GTSAM, and Ceres. |
+| nasa/fprime, nasa/cFS, nasa/cFE (beyond the packet header) | Apache-2.0 | Flight executive and component framework. The Node service is not an FSW runtime. |
+| nasa/nos3 | no SPDX license | Skipped. |
+| esa/pykep | MPL-2.0 | Not in the allowed set. Interplanetary, not a local occupancy map. |
+| CS-SI/Orekit | Apache-2.0 | Java orbit propagation. Does not help an ENU voxel map. |
+| AVSLab/basilisk | ISC | Simulation framework. No single kernel was small enough to port into this service. |
+| Ingenuity flight software, ALHAT hazard code | not public, or export-controlled | Not copied. The landing-site advisory above is original. |
 
 ## Tests
 
