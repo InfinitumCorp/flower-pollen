@@ -185,6 +185,64 @@ CREATE TABLE IF NOT EXISTS px4_dispatches (
   PRIMARY KEY (command_id, aircraft_id)
 );
 
+-- 3D occupancy maps (LiDAR + sonar). Leaf voxels are log-odds; the octree is rebuilt on load.
+CREATE TABLE IF NOT EXISTS occupancy_maps (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  mission_id    TEXT,
+  station_id    TEXT,
+  origin_lat    REAL NOT NULL,
+  origin_lon    REAL NOT NULL,
+  origin_alt_m  REAL NOT NULL,
+  resolution_m  REAL NOT NULL,
+  sources       TEXT NOT NULL DEFAULT '[]',
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS occupancy_voxels (
+  map_id   TEXT NOT NULL REFERENCES occupancy_maps(id),
+  ix       INTEGER NOT NULL,
+  iy       INTEGER NOT NULL,
+  iz       INTEGER NOT NULL,
+  log_odds REAL NOT NULL,
+  PRIMARY KEY (map_id, ix, iy, iz)
+);
+
+-- Last registered sweep per aircraft, used as the ICP target and as the ownship pose.
+CREATE TABLE IF NOT EXISTS map_scans (
+  map_id      TEXT NOT NULL REFERENCES occupancy_maps(id),
+  aircraft_id TEXT NOT NULL REFERENCES aircraft(id),
+  points_json TEXT NOT NULL,
+  pose_json   TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (map_id, aircraft_id)
+);
+
+CREATE TABLE IF NOT EXISTS sonar_windows (
+  map_id      TEXT NOT NULL REFERENCES occupancy_maps(id),
+  aircraft_id TEXT NOT NULL REFERENCES aircraft(id),
+  beam_id     TEXT NOT NULL,
+  ranges_json TEXT NOT NULL,
+  PRIMARY KEY (map_id, aircraft_id, beam_id)
+);
+
+CREATE TABLE IF NOT EXISTS avoidance_advisories (
+  map_id        TEXT NOT NULL REFERENCES occupancy_maps(id),
+  aircraft_id   TEXT NOT NULL REFERENCES aircraft(id),
+  advisory_json TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (map_id, aircraft_id)
+);
+
+-- What was handed to ODIN / ARGUS. The payload is the feed bundle, not a command.
+CREATE TABLE IF NOT EXISTS map_publications (
+  id           TEXT PRIMARY KEY,
+  map_id       TEXT NOT NULL REFERENCES occupancy_maps(id),
+  created_at   TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  delivery     TEXT NOT NULL CHECK (delivery IN ('stored','posted','failed'))
+);
+
 -- Append-only, hash-chained record (local stand-in for Firmament Network(TM) anchoring)
 CREATE TABLE IF NOT EXISTS ledger (
   seq       INTEGER PRIMARY KEY AUTOINCREMENT,
