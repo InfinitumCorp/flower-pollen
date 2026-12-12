@@ -10,6 +10,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 COPY proto ./proto
+# inf512-v1 is imported by src/secrets.ts (../third_party/inf512-v1/index.ts) and runs from source,
+# including the .js glue shims, so the whole directory must be in the image.
+COPY third_party/inf512-v1 ./third_party/inf512-v1
 COPY THIRD_PARTY_NOTICES.md README.md ./
 RUN mkdir -p /data && chown node:node /data
 USER node
