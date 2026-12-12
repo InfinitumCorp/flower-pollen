@@ -1,0 +1,52 @@
+# Observe-only API description in Palantir Conjure YAML.
+# Language: palantir/conjure (Apache-2.0), commit e701fe7aae2c25b040ac0b0c9f0c566bc3ab3bb4
+# https://github.com/palantir/conjure/blob/master/readme.md
+# This file does not generate a client and does not call Palantir. It describes
+# reads. Write and approval routes are intentionally absent.
+types:
+  definitions:
+    default-package: ai.infinitum.pollen
+    objects:
+      MapId:
+        alias: string
+      OccupancyMap:
+        docs: A LiDAR/sonar occupancy map summary. Not a command.
+        fields:
+          id: MapId
+          name: string
+          occupied: integer
+      FeedBundle:
+        docs: ODIN ExternalReport batch plus ARGUS observations. Advisory publish only.
+        fields:
+          reports: list<string>
+          observations: integer
+      LandingSiteAdvisory:
+        docs: Suggested flat patch. advisoryOnly is always true.
+        fields:
+          advisoryOnly: boolean
+          status: string
+
+services:
+  FlowerPollenMapService:
+    name: Flower Pollen Map Service
+    package: ai.infinitum.pollen
+    base-path: /v1
+    endpoints:
+      getMap:
+        docs: Read one occupancy map.
+        http: GET /maps/{id}
+        args:
+          id: MapId
+        returns: OccupancyMap
+      getFeeds:
+        docs: Read the ODIN/ARGUS bundle. This endpoint only reads.
+        http: GET /maps/{id}/feeds
+        args:
+          id: MapId
+        returns: FeedBundle
+      getLandingSite:
+        docs: Read the landing-site advisory.
+        http: GET /maps/{id}/landing-site
+        args:
+          id: MapId
+        returns: LandingSiteAdvisory

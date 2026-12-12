@@ -22,6 +22,9 @@ Read
   readiness <stationId>
   track <aircraftId> [--limit N]
   captures [--mission ID]
+  maps
+  map <mapId>                    occupancy summary
+  feeds <mapId>                  ODIN/ARGUS bundle (read-only)
   events [--types a.,b.] [--seconds N] [--max N]   watch live events briefly
 
 Safety actions (need --yes; ask a person first)
@@ -129,6 +132,9 @@ async function run({ cmd, args, flags }) {
     case 'readiness': return api('GET', `/v1/stations/${need(args[0], 'stationId')}/readiness`);
     case 'track': return api('GET', `/v1/aircraft/${need(args[0], 'aircraftId')}/track` + qs({ limit: flags.limit }));
     case 'captures': return api('GET', '/v1/captures' + qs({ missionId: flags.mission }));
+    case 'maps': return api('GET', '/v1/maps');
+    case 'map': return api('GET', `/v1/maps/${need(args[0], 'mapId')}`);
+    case 'feeds': return api('GET', `/v1/maps/${need(args[0], 'mapId')}/feeds`);
     case 'events': return events(flags);
     case 'ack': confirmGate(flags, 'ack'); await api('POST', `/v1/alerts/${need(args[0], 'alertId')}/ack`); return { acknowledged: Number(args[0]) };
     case 'recall': confirmGate(flags, 'recall');

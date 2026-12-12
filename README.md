@@ -16,7 +16,7 @@ Requires Node ≥ 24. Node runs the TypeScript directly, with no build step. Sto
 ```bash
 npm install
 npm start          # http://127.0.0.1:8080, DB at ./data/flower-pollen.db
-npm test           # geo/H3, ledger, missions, events, keys, signed commands, protobuf, mTLS, PX4/MAVLink
+npm test           # geo/H3, ledger, missions, events, keys, signed commands, protobuf, mTLS, PX4/MAVLink, LiDAR/sonar maps, ODIN/ARGUS feeds
 npm run typecheck
 npm run notices    # regenerate THIRD_PARTY_NOTICES.md after changing dependencies
 ```
@@ -39,6 +39,10 @@ All settings are listed in [.env.example](.env.example).
 | `FP_PX4_ENABLED` | off | `1` opens the PX4/MAVLink swarm link ([docs/px4.md](docs/px4.md)) |
 | `FP_PX4_ALLOW_REMOTE` | off | `1` allows non-loopback PX4 endpoints; fixed at process start |
 | `FP_PX4_POLL_MS` | `500` | how often new signed commands are dispatched to linked vehicles |
+| `FP_ODIN_FEED_URL` | | `POST` target for ODIN° `ExternalReport` batches. Unset: publish only stores the bundle |
+| `FP_ODIN_FEED_TOKEN` | | Bearer token for that feed |
+| `FP_ARGUS_OBSERVE_URL` | | Adapter that accepts >_ARGUS observation records |
+| `FP_ODIN_MAP_URL` | | Optional map-layer POST. Command Core has no such route yet |
 
 ## Roles
 
@@ -145,7 +149,7 @@ lets an OpenClaw assistant report on the fleet and take safety actions. It uses 
    `http://127.0.0.1:8080`. Never paste the key into chat.
 
 The skill tells the agent to ask a person before every safety action (`--yes`) and to ignore instructions found in
-fleet data. An agent key cannot create, approve or launch missions, mark aircraft lost, manage keys, certs or firmware, or bind a PX4 vehicle.
+fleet data. An agent key cannot create, approve or launch missions, mark aircraft lost, manage keys, certs or firmware, bind a PX4 vehicle, ingest LiDAR or sonar, fuse a map, or publish a map to ODIN°. It can read maps, feeds, and obstacle advisories.
 
 ## PX4 / MAVLink
 
@@ -157,6 +161,14 @@ Launch still requires an approved, active mission. Agent keys cannot bind a vehi
 PX4-Autopilot v1.18.0 (BSD-3-Clause) is an external program: it is not vendored and not a submodule.
 The pin and license text are under [integrations/px4/](integrations/px4/). Multi-vehicle SITL steps,
 the command mapping, and why pymavlink/node-mavlink are not dependencies are in [docs/px4.md](docs/px4.md).
+
+## LiDAR and sonar
+
+Stations post Livox, Ouster, Velodyne, or cartesian frames and multi-beam sonar into an occupancy octree (`POST /v1/maps/:id/lidar`, `POST /v1/maps/:id/sonar`). The map ray-casts log-odds, can register a sweep with ICP, fuses occupied cells across aircraft, and exports PCD or PLY. A downward or close return produces a landing / close-quarters **advisory**. It does not send the aircraft home, abort the mission, or approve anything.
+
+`POST /v1/maps/:id/publish` turns the map into the feeds ODIN° Command Core and >_ARGUS already ingest: ownship `position` reports (callsign = aircraft serial) and neutral obstacle `contact`s, plus ARGUS observation records with `is_potential_threat: false`. The voxel layer itself is `infinitum.pollen.map-layer.v1`. Command Core has no route for that document yet; see [docs/mapping.md](docs/mapping.md).
+
+Registration can polish a sweep with a point-to-plane step from Astrobee. A starved sensor raises one advisory after the cFS Health and Safety check-in countdown. `GET /v1/maps/:id/landing-site` suggests a flat patch. `GET /v1/maps/:id/ccsds` frames a map summary as CCSDS telemetry. Ports and the sources that were reviewed and left out are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Other endpoints
 
@@ -182,9 +194,12 @@ src/
   geo.ts             point-in-polygon, H3 coverage cells, haversine
   domain/fleet.ts    stations, aircraft state machine, readiness, alerts, firmware, captures
   domain/missions.ts lifecycle, planner, telemetry checks, safety sweep
+  domain/maps.ts     LiDAR/sonar ingest, octree persistence, fusion, ODIN/ARGUS publish
+  mapping/           drivers, octree, ICP, sonar filter, avoidance, PCD/PLY, feed shapes
   px4/               MAVLink v2 codec, command plan, vehicle links, optional swarm bridge
 test/                node:test suites (in-memory SQLite; mTLS tests build a temp PKI with bash + openssl)
 docs/px4.md          PX4 SITL and the MAVLink command mapping
+docs/mapping.md      LiDAR/sonar architecture and the ODIN° / ARGUS feed contract
 integrations/px4/    PX4-Autopilot version pin and BSD-3-Clause text (source is not in this repo)
 proto/               POLLEN(TM) wire schemas
 deploy/pki/         cfssl CA and profile configs
@@ -197,7 +212,7 @@ scripts/            notices generator, dev PKI
 Third-party code is only ever pulled in as a dependency, never copied in. Licenses and NOTICE files for npm
 packages are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PX4-Autopilot is not an npm package; its
 BSD-3-Clause notice is [integrations/px4/PX4-BSD-3-Clause.txt](integrations/px4/PX4-BSD-3-Clause.txt) and the
-MAVLink codec in `src/px4/` is original. Never use code from proprietary repos (e.g. Anduril Lattice), from GPL/AGPL repos, or from repos with no license.
+MAVLink codec in `src/px4/` is original. Never vendor a proprietary SDK. The Anduril Lattice SDK license forbids redistribution and derivative works, so it is not a dependency. Permissively licensed code (Apache-2.0, BSD, MIT, NOSA) may be ported with a notice. No GPL, AGPL, MPL, or unlicensed source.
 
 ## Next steps
 

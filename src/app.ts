@@ -17,6 +17,8 @@ import * as fleet from './domain/fleet.ts';
 import * as missions from './domain/missions.ts';
 import { createPx4Link, px4Status, removePx4Link } from './px4/links.ts';
 import type { Px4Bridge } from './px4/bridge.ts';
+import * as maps from './domain/maps.ts';
+import type { PublishTarget } from './mapping/publish.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -80,6 +82,11 @@ export interface AppOptions {
    * `bridge` is set when FP_PX4_ENABLED=1; the same object is mutated once the sockets are up.
    */
   px4?: { allowRemote: boolean; bridge: Px4Bridge | null };
+  /**
+   * Where map feeds are posted. Omit to read FP_ODIN_FEED_URL, FP_ODIN_FEED_TOKEN,
+   * FP_ARGUS_OBSERVE_URL and FP_ODIN_MAP_URL. Pass an object (even empty) to ignore the environment.
+   */
+  odin?: PublishTarget;
 }
 
 const MAX_REPLAY = 10_000;
@@ -105,6 +112,12 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   if (opts.signer) attachSigner(db, opts.signer);
   const px4 = opts.px4 ?? { allowRemote: false, bridge: null };
   const ca = opts.ca ?? null;
+  const odin: PublishTarget = opts.odin ?? {
+    feedUrl: process.env.FP_ODIN_FEED_URL,
+    feedToken: process.env.FP_ODIN_FEED_TOKEN,
+    argusUrl: process.env.FP_ARGUS_OBSERVE_URL,
+    mapUrl: process.env.FP_ODIN_MAP_URL,
+  };
 
   /** Fingerprint of a CA-verified client certificate on this connection, if any. */
   const peerFingerprint = (req: FastifyRequest): string | undefined => {
@@ -484,6 +497,162 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const p = who(req, 'commander', 'operator');
     removePx4Link(db, actorOf(p), IdParam.parse(req.params).id);
     return reply.status(204).send();
+  });
+
+  // ---- LiDAR / sonar maps ----
+  // Navigation only. These routes do not approve a mission, arm an aircraft, or task an engagement.
+  const poseBody = z.object({
+    x: z.number().min(-100_000).max(100_000),
+    y: z.number().min(-100_000).max(100_000),
+    z: z.number().min(-5_000).max(20_000),
+    yaw: z.number().min(-Math.PI * 2).max(Math.PI * 2),
+    pitch: z.number().min(-Math.PI).max(Math.PI).default(0),
+    roll: z.number().min(-Math.PI).max(Math.PI).default(0),
+  });
+  const MapBody = z.object({
+    name: z.string().min(1).max(120),
+    missionId: uuid.optional(),
+    stationId: uuid.optional(),
+    originLat: z.number().min(-90).max(90),
+    originLon: z.number().min(-180).max(180),
+    originAltM: z.number().min(-500).max(10_000).default(0),
+    resolutionM: z.number().min(0.05).max(5).default(0.5),
+  });
+  app.get('/v1/maps', async (req) => {
+    const p = who(req, ...READERS);
+    return maps.listMaps(db, p.role === 'station' ? p.stationId : null);
+  });
+  app.post('/v1/maps', async (req, reply) => {
+    const p = who(req, 'commander', 'operator', 'station');
+    reply.status(201);
+    return maps.createMap(db, p, MapBody.parse(req.body));
+  });
+  app.get('/v1/maps/:id', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    const view = maps.getMap(db, id);
+    if (p.role === 'station' && view.stationId !== p.stationId) throw new HttpError(403, 'forbidden', 'station key not authorized for this station');
+    return view;
+  });
+  const stationMap = (p: Principal, id: string) => {
+    const view = maps.getMap(db, id);
+    if (p.role === 'station' && view.stationId !== p.stationId) {
+      throw new HttpError(403, 'forbidden', 'station key not authorized for this station');
+    }
+    return view;
+  };
+  app.get('/v1/maps/:id/voxels', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(5_000).default(500) }).parse(req.query);
+    return maps.listVoxels(db, id, q.limit);
+  });
+  app.get('/v1/maps/:id/query', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const q = z.object({
+      x: z.coerce.number(), y: z.coerce.number(), z: z.coerce.number(),
+    }).parse(req.query);
+    return maps.queryMap(db, id, q);
+  });
+  app.get('/v1/maps/:id/export', async (req, reply) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const q = z.object({ format: z.enum(['pcd', 'ply']).default('pcd') }).parse(req.query);
+    const file = maps.exportMap(db, id, q.format);
+    return reply.type('text/plain; charset=utf-8').header('content-disposition', `attachment; filename="${file.filename}"`).send(file.body);
+  });
+  app.get('/v1/maps/:id/feeds', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    return maps.mapFeeds(db, id);
+  });
+  app.get('/v1/maps/:id/avoidance/:aircraftId', async (req) => {
+    const p = who(req, ...READERS);
+    const { id, aircraftId } = params({ id: uuid, aircraftId: uuid }).parse(req.params);
+    stationMap(p, id);
+    const advisory = maps.latestAdvisory(db, id, aircraftId);
+    if (!advisory) throw new HttpError(404, 'not_found', 'advisory not found');
+    return advisory;
+  });
+  app.post('/v1/maps/:id/lidar', async (req) => {
+    const p = who(req, 'commander', 'operator', 'station');
+    const point = z.object({ x: z.number(), y: z.number(), z: z.number(), intensity: z.number().optional() });
+    const ret = z.object({
+      azimuthRad: z.number(), elevationRad: z.number(),
+      rangeM: z.number().optional(), rangeMm: z.number().optional(), intensity: z.number().optional(),
+    });
+    const b = z.object({
+      aircraftId: uuid,
+      sensorId: z.string().min(1).max(64),
+      vendor: z.enum(['livox', 'ouster', 'velodyne', 'cartesian']),
+      pose: poseBody,
+      register: z.boolean().default(false),
+      ts: z.string().datetime().optional(),
+      points: z.array(point).max(4_000).optional(),
+      returns: z.array(ret).max(4_000).optional(),
+    }).parse(req.body);
+    return maps.ingestLidar(db, p, IdParam.parse(req.params).id, {
+      aircraftId: b.aircraftId,
+      pose: b.pose,
+      register: b.register,
+      ts: b.ts,
+      frame: { vendor: b.vendor, sensorId: b.sensorId, points: b.points, returns: b.returns },
+    });
+  });
+  app.post('/v1/maps/:id/sonar', async (req) => {
+    const p = who(req, 'commander', 'operator', 'station');
+    const b = z.object({
+      aircraftId: uuid,
+      arrayId: z.string().min(1).max(64),
+      pose: poseBody,
+      beams: z.array(z.object({
+        id: z.string().min(1).max(64),
+        azimuthRad: z.number(),
+        elevationRad: z.number(),
+        minRangeM: z.number().min(0).max(100).default(0.15),
+        maxRangeM: z.number().min(0.2).max(40).default(8),
+      })).min(1).max(64),
+      returns: z.array(z.object({ beamId: z.string().min(1).max(64), rangeM: z.number().nullable() })).min(1).max(64),
+    }).parse(req.body);
+    return maps.ingestSonar(db, p, IdParam.parse(req.params).id, b);
+  });
+  app.get('/v1/maps/:id/landing-site', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const q = z.object({
+      x: z.coerce.number().optional(), y: z.coerce.number().optional(), z: z.coerce.number().optional(),
+    }).parse(req.query);
+    const near = q.x === undefined ? null : { x: q.x, y: q.y ?? 0, z: q.z ?? 0 };
+    return maps.landingSite(db, id, near);
+  });
+  app.get('/v1/maps/:id/ccsds', async (req) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    return maps.mapPacket(db, id);
+  });
+  app.get('/v1/maps/:id/mcap', async (req, reply) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const body = maps.mapMcap(db, id);
+    return reply.type('application/octet-stream').header('content-disposition', 'attachment; filename="map.mcap"').send(body);
+  });
+  app.post('/v1/maps/:id/fuse', async (req) => {
+    const p = who(req, 'commander', 'operator');
+    const b = z.object({ sourceMapId: uuid }).parse(req.body);
+    return maps.fuseMaps(db, p, IdParam.parse(req.params).id, b.sourceMapId);
+  });
+  // Posts the feed bundle. The body sent to ODIN is reports only; the map layer is a separate document.
+  app.post('/v1/maps/:id/publish', async (req) => {
+    const p = who(req, 'commander', 'operator');
+    return maps.publishMap(db, p, IdParam.parse(req.params).id, odin);
   });
 
   // ---- Ledger ----
