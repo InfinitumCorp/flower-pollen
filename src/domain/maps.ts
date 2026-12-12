@@ -28,6 +28,7 @@ import { publishBundle, type PublishTarget } from '../mapping/publish.ts';
 import { checkIn, freshMonitor } from '../mapping/fdir.ts';
 import { selectLandingSite, type LandingAdvisory } from '../mapping/landing.ts';
 import { POLLEN_MAP_APID, SEG_UNSEGMENTED, encodeSpacePacket } from '../mapping/ccsds.ts';
+import { writeMcap } from '../mapping/mcap.ts';
 
 const MAX_RANGE_M = 80;
 const MIN_RANGE_M = 0.15;
@@ -440,6 +441,18 @@ export function mapPacket(db: DB, id: string): { hex: string; apid: number; comm
     sequenceFlags: SEG_UNSEGMENTED, sequenceCount: seq, payload,
   });
   return { hex: packet.toString('hex'), apid: POLLEN_MAP_APID, command: false, octets: packet.length };
+}
+
+/** Local MCAP log of the feed bundle. No network, no credentials, no tasking. */
+export function mapMcap(db: DB, id: string): Buffer {
+  mapRow(db, id);
+  const bundle = bundleFor(db, id);
+  const slim = {
+    reports: bundle.reports.map((r) => ({ kind: r.kind, affiliation: r.affiliation ?? null, source: r.source })),
+    observations: bundle.argusObservations.length,
+    advisoryOnly: true,
+  };
+  return writeMcap({ topic: 'pollen/feeds', json: JSON.stringify(slim), logTimeNs: BigInt(Date.now()) * 1_000_000n });
 }
 
 export function mapFeeds(db: DB, id: string): FeedBundle {

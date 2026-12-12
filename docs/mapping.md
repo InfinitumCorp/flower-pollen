@@ -136,6 +136,8 @@ A LiDAR frame with fewer than eight points, or a sonar frame with no accepted re
 
 `GET /v1/maps/:id/ccsds` frames a short map summary as a CCSDS space-packet telemetry primary header (cFE layout, command bit clear).
 
+`GET /v1/maps/:id/mcap` writes that same bundle as one unindexed MCAP file (Anduril `mcap-rs` record layout, Apache-2.0). It is a local download. The Anduril Lattice SDK is not a dependency: its license forbids redistribution and derivative works. `integrations/conjure/flower-pollen.yml` describes the read-only map routes in Palantir Conjure YAML (Apache-2.0) and has no approve or launch endpoint.
+
 Sources, paths, commits, and licenses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) under "Ported algorithms".
 
 ## What was reviewed and not ported

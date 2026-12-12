@@ -364,6 +364,28 @@ Copyright (c) 2023 United States Government as represented by the Administrator 
 
 The port uses the cFE field masks (version, packet type, secondary-header flag, 11-bit APID, segmentation flags, 14-bit sequence count) and the length rule `length word = total octets − 7`. Map packets are telemetry (`command` clear). The Apache-2.0 text is included in this file with the h3-js notice.
 
+### anduril/mcap-rs — MCAP record framing
+
+License: Apache-2.0
+Repository: https://github.com/anduril/mcap-rs
+Paths: `src/lib.rs` (`MAGIC`), `src/records.rs` (`op`, `Header`, `SchemaHeader`, `Channel`, `MessageHeader`, `Footer`)
+Commit: `b4b7de7c18bbaf3e9df3c2a4fdc2aff3a9789734`
+Port: `src/mapping/mcap.ts`
+
+Copyright © 2022 Anduril Industries. Licensed under the Apache License, Version 2.0.
+
+The port writes one unindexed JSON message between the MCAP magic bytes. It does not compress or build a summary index. The Lattice SDKs were not used: their license forbids redistribution and derivative works.
+
+### palantir/conjure — observe-only API definition
+
+License: Apache-2.0
+Repository: https://github.com/palantir/conjure
+Path: `readme.md` (Conjure YAML example and language)
+Commit: `e701fe7aae2c25b040ac0b0c9f0c566bc3ab3bb4`
+Use: `integrations/conjure/flower-pollen.yml`
+
+The file is a Conjure definition of the read-only map endpoints. The Conjure compiler and generators are not dependencies. Blueprint (Apache-2.0 React UI) was not added; this service has no browser UI.
+
 ### nasa/astrobee — point-to-plane residual
 
 License: Apache-2.0

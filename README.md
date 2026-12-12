@@ -212,7 +212,7 @@ scripts/            notices generator, dev PKI
 Third-party code is only ever pulled in as a dependency, never copied in. Licenses and NOTICE files for npm
 packages are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PX4-Autopilot is not an npm package; its
 BSD-3-Clause notice is [integrations/px4/PX4-BSD-3-Clause.txt](integrations/px4/PX4-BSD-3-Clause.txt) and the
-MAVLink codec in `src/px4/` is original. Never use code from proprietary repos (e.g. Anduril Lattice), from GPL/AGPL repos, or from repos with no license.
+MAVLink codec in `src/px4/` is original. Never vendor a proprietary SDK. The Anduril Lattice SDK license forbids redistribution and derivative works, so it is not a dependency. Permissively licensed code (Apache-2.0, BSD, MIT, NOSA) may be ported with a notice. No GPL, AGPL, MPL, or unlicensed source.
 
 ## Next steps
 

@@ -637,6 +637,13 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     stationMap(p, id);
     return maps.mapPacket(db, id);
   });
+  app.get('/v1/maps/:id/mcap', async (req, reply) => {
+    const p = who(req, ...READERS);
+    const { id } = IdParam.parse(req.params);
+    stationMap(p, id);
+    const body = maps.mapMcap(db, id);
+    return reply.type('application/octet-stream').header('content-disposition', 'attachment; filename="map.mcap"').send(body);
+  });
   app.post('/v1/maps/:id/fuse', async (req) => {
     const p = who(req, 'commander', 'operator');
     const b = z.object({ sourceMapId: uuid }).parse(req.body);
