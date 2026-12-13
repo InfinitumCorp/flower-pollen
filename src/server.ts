@@ -7,11 +7,22 @@ import { loadOrCreateSigner } from './commands.ts';
 import { startPx4Bridge, type Px4Bridge } from './px4/bridge.ts';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { ConfigError, authThrottleFromConfig, loadNumericConfig, type NumericConfig } from './config.ts';
 
-const PORT = Number(process.env.PORT ?? 8080);
+// Validate numeric settings before touching the database: a bad value exits with a clear message.
+let cfg: NumericConfig;
+try {
+  cfg = loadNumericConfig();
+} catch (err) {
+  if (!(err instanceof ConfigError)) throw err;
+  console.error(`[config] ${err.message}`);
+  process.exit(1);
+}
+
+const PORT = cfg.PORT;
 const HOST = process.env.HOST ?? '127.0.0.1';
 const DB_PATH = process.env.FP_DB_PATH ?? './data/flower-pollen.db';
-const SWEEP_MS = Number(process.env.FP_SWEEP_MS ?? 5000);
+const SWEEP_MS = cfg.FP_SWEEP_MS;
 
 if (DB_PATH !== ':memory:') {
   const { mkdirSync } = await import('node:fs');
@@ -43,11 +54,11 @@ const https = FP_TLS_CERT && FP_TLS_KEY
 if (ca && !https) console.warn('[warn] FP_CA_CERT is set but TLS is off: certificates can be registered but not used to authenticate');
 
 const px4 = { allowRemote: process.env.FP_PX4_ALLOW_REMOTE === '1', bridge: null as Px4Bridge | null };
-const app = buildApp(db, { logger: true, signer, ca, https, px4 });
+const app = buildApp(db, { logger: true, signer, ca, https, px4, authThrottle: authThrottleFromConfig(cfg) });
 if (process.env.FP_PX4_ENABLED === '1') {
   px4.bridge = await startPx4Bridge(db, {
     allowRemote: px4.allowRemote,
-    pollMs: Number(process.env.FP_PX4_POLL_MS ?? 500),
+    pollMs: cfg.FP_PX4_POLL_MS,
     log: (obj, msg) => app.log.warn(obj, msg),
   });
 }
@@ -62,7 +73,7 @@ const timer = setInterval(() => {
 }, SWEEP_MS);
 
 // Raw telemetry is high-volume; keep it for a bounded window (mission/state history stays in the ledger).
-const RETENTION_DAYS = Number(process.env.FP_TELEMETRY_RETENTION_DAYS ?? 30);
+const RETENTION_DAYS = cfg.FP_TELEMETRY_RETENTION_DAYS;
 const retention = setInterval(() => {
   try {
     const removed = pruneTelemetry(db, new Date(Date.now() - RETENTION_DAYS * 86_400_000));

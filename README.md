@@ -39,10 +39,14 @@ All settings are listed in [.env.example](.env.example).
 | `FP_PX4_ENABLED` | off | `1` opens the PX4/MAVLink swarm link ([docs/px4.md](docs/px4.md)) |
 | `FP_PX4_ALLOW_REMOTE` | off | `1` allows non-loopback PX4 endpoints; fixed at process start |
 | `FP_PX4_POLL_MS` | `500` | how often new signed commands are dispatched to linked vehicles |
+| `FP_AUTH_MAX_FAILURES` | `20` | invalid API keys per window before a client is locked out; `0` disables ([roles](#roles)) |
+| `FP_AUTH_WINDOW_MS` / `FP_AUTH_LOCKOUT_MS` / `FP_AUTH_MAX_LOCKOUT_MS` | `60000` / `60000` / `3600000` | throttle window, first lockout, lockout cap |
 | `FP_ODIN_FEED_URL` | | `POST` target for ODIN° `ExternalReport` batches. Unset: publish only stores the bundle |
 | `FP_ODIN_FEED_TOKEN` | | Bearer token for that feed |
 | `FP_ARGUS_OBSERVE_URL` | | Adapter that accepts >_ARGUS observation records |
 | `FP_ODIN_MAP_URL` | | Optional map-layer POST. Command Core has no such route yet |
+
+Numeric settings must be whole numbers in range (intervals 10 ms to 2147483647 ms, retention 1 to 36500 days, port 0 to 65535, auth throttle times at least 1000 ms). Otherwise the server prints every bad value and exits with code 1 before it opens the database.
 
 ## Roles
 
@@ -52,6 +56,8 @@ Repeated bad keys are throttled per client socket address (`X-Forwarded-For` is 
 `x-api-key` attempts within a minute, every keyed request from that address gets `429 too_many_requests` with
 a `Retry-After` header for 1 minute, doubling on each repeat lockout up to 1 hour. A valid key clears the count.
 Behind a reverse proxy all clients share the proxy's address, so put the rate limit in the proxy as well.
+Tune it with `FP_AUTH_MAX_FAILURES` (default `20`; `0` turns the throttle off), `FP_AUTH_WINDOW_MS` (`60000`),
+`FP_AUTH_LOCKOUT_MS` (`60000`) and `FP_AUTH_MAX_LOCKOUT_MS` (`3600000`, must be at least the lockout).
 
 
 | Role | Can |
