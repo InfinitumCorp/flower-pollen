@@ -33,6 +33,7 @@ const MAX_TIMER_MS = 2_147_483_647;
 export const SETTINGS = {
   PORT: { default: 8080, min: 0, max: 65_535 },
   FP_SWEEP_MS: { default: 5000, min: 10, max: MAX_TIMER_MS },
+  FP_CHECKPOINT_MS: { default: 30_000, min: 10, max: MAX_TIMER_MS },
   FP_PX4_POLL_MS: { default: 500, min: 10, max: MAX_TIMER_MS },
   FP_TELEMETRY_RETENTION_DAYS: { default: 30, min: 1, max: 36_500 },
   // Failed API-key throttle (src/throttle.ts). FP_AUTH_MAX_FAILURES=0 turns the throttle off.

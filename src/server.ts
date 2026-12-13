@@ -1,4 +1,4 @@
-import { closeDb, openDb, tx } from './db.ts';
+import { checkpointDb, closeDb, openDb, tx } from './db.ts';
 import { buildApp } from './app.ts';
 import { createApiKey, hasAnyKey } from './auth.ts';
 import { sweep } from './domain/missions.ts';
@@ -23,6 +23,7 @@ const PORT = cfg.PORT;
 const HOST = process.env.HOST ?? '127.0.0.1';
 const DB_PATH = process.env.FP_DB_PATH ?? './data/flower-pollen.db';
 const SWEEP_MS = cfg.FP_SWEEP_MS;
+const CHECKPOINT_MS = cfg.FP_CHECKPOINT_MS;
 
 if (DB_PATH !== ':memory:') {
   const { mkdirSync } = await import('node:fs');
@@ -34,6 +35,7 @@ const db = openDb(DB_PATH);
 // First run: mint a commander key so the system can be configured. Printed once, stored hashed.
 if (!hasAnyKey(db)) {
   const { key } = tx(db, () => createApiKey(db, 'system', 'bootstrap-commander', 'commander'));
+  checkpointDb(db);
   console.log(`\n[bootstrap] commander API key (shown once, store it securely):\n  ${key}\n`);
 }
 
@@ -83,7 +85,20 @@ const retention = setInterval(() => {
   }
 }, 10 * 60_000);
 
+// With ENC_VOLUME_KEY set the database lives in memory; reseal it regularly so a crash loses little.
+const checkpoint = setInterval(() => {
+  try {
+    checkpointDb(db);
+  } catch (err) {
+    app.log.error(err, 'database checkpoint failed');
+  }
+}, CHECKPOINT_MS);
+
+let stopping = false;
 const shutdown = async () => {
+  if (stopping) return; // a second signal must not close the database twice
+  stopping = true;
+  clearInterval(checkpoint);
   clearInterval(timer);
   clearInterval(retention);
   if (px4.bridge) await px4.bridge.close();

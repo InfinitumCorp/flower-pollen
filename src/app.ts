@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
-import { type DB, one, tx } from './db.ts';
+import { type DB, one, persistCommands, tx } from './db.ts';
 import { HttpError } from './errors.ts';
 import * as ledger from './ledger.ts';
 import { type LedgerEvent, subscribe } from './events.ts';
@@ -533,6 +533,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     requireStationScope(p, id);
     fleet.getStationRow(db, id);
     const q = z.object({ after: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(1000).default(200) }).parse(req.query);
+    persistCommands(db); // a counter a station has seen must survive a crash
     return listCommands(db, id, q.after, q.limit);
   });
   app.post('/v1/stations/:id/commands/:commandId/ack', async (req, reply) => {

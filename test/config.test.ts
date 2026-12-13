@@ -13,6 +13,7 @@ test('defaults apply when unset or blank', () => {
   assert.deepEqual(cfg, {
     PORT: 8080,
     FP_SWEEP_MS: 5000,
+    FP_CHECKPOINT_MS: 30000,
     FP_PX4_POLL_MS: 500,
     FP_TELEMETRY_RETENTION_DAYS: 30,
     FP_AUTH_MAX_FAILURES: 20,

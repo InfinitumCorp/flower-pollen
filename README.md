@@ -34,6 +34,9 @@ All settings are listed in [.env.example](.env.example).
 | `FP_DB_PATH` | `./data/flower-pollen.db` | `:memory:` for ephemeral |
 | `FP_SWEEP_MS` | `5000` | safety sweep interval |
 | `FP_TELEMETRY_RETENTION_DAYS` | `30` | raw telemetry older than this is deleted; the ledger keeps mission and state history |
+| `FP_MASTER_KEY` | | 64 random bytes (hex or base64); seals the signing key file ([encryption](SECURITY-ENCRYPTION.md)) |
+| `ENC_VOLUME_KEY` | | 64 random bytes (hex or base64); seals the database file ([encryption](SECURITY-ENCRYPTION.md)) |
+| `FP_CHECKPOINT_MS` | `30000` | how often an encrypted database is resealed to disk |
 | `FP_SIGNING_KEY_PATH` | `./data/command-signing-key.pem` | Ed25519 command-signing key, created on first run |
 | `FP_TLS_CERT` / `FP_TLS_KEY` | | serve HTTPS (TLS 1.3) |
 | `FP_CA_CERT` | | internal device CA: enables station client certificates (mTLS) |
