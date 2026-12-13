@@ -177,6 +177,12 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     }
   });
 
+  // Every /v1 route needs a principal. Refuse here, before Fastify reads and parses a body (up to 4 MB).
+  // Matched on the route pattern, not the raw URL, so URL encoding cannot skip it; roles are checked per route.
+  app.addHook('onRequest', async (req) => {
+    if (req.routeOptions.url?.startsWith('/v1/')) requireRole(req.principal, ...ROLES);
+  });
+
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
       return reply.status(400).send({ error: 'validation_failed', issues: err.issues });

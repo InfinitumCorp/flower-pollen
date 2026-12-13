@@ -56,7 +56,7 @@ Numeric settings must be whole numbers in range (intervals 10 ms to 2147483647 m
 
 ## Roles
 
-Callers authenticate with an `x-api-key` header. Stations may instead present a registered mTLS client certificate (see below).
+Callers authenticate with an `x-api-key` header. Stations may instead present a registered mTLS client certificate (see below). Every `/v1` route rejects a caller without a valid key or certificate (`401`) before reading the request body.
 
 Repeated bad keys are throttled per client socket address (`X-Forwarded-For` is ignored): after 20 invalid
 `x-api-key` attempts within a minute, every keyed request from that address gets `429 too_many_requests` with
