@@ -137,7 +137,7 @@ describe('signed commands and protobuf telemetry', () => {
 });
 
 describe('mTLS station certificates', () => {
-  const pki = mkdtempSync(join(tmpdir(), 'fp-pki-'));
+  const pki = mkdtempSync(join(tmpdir(), 'fp-pki-')).replace(/\\/g, '/');
   const gen = spawnSync('bash', ['scripts/dev-pki.sh', pki, 'FLOWER-T1'], { encoding: 'utf8' });
   const skip = gen.status !== 0 ? `dev PKI unavailable (needs bash + openssl): ${gen.stderr?.slice(0, 200)}` : false;
   const f = (n: string) => readFileSync(join(pki, n));
