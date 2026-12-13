@@ -70,6 +70,11 @@ const IdParam = params({ id: uuid });
 
 export interface AppOptions {
   logger?: boolean;
+  /**
+   * Per-client lockout after repeated bad API keys (default: 20 failures per minute, then a 1 min
+   * lockout that doubles up to 1 h). Pass an AuthThrottle to share/inspect it, or false to disable.
+   */
+  authThrottle?: AuthThrottle | Partial<ThrottleOptions> | false;
   /** Keep-alive interval for /v1/events; the caller's key is re-checked on each tick. */
   sseHeartbeatMs?: number;
   /** Ed25519 key for signing station commands; an ephemeral key is generated if omitted. */
@@ -88,11 +93,6 @@ export interface AppOptions {
    * FP_ARGUS_OBSERVE_URL and FP_ODIN_MAP_URL. Pass an object (even empty) to ignore the environment.
    */
   odin?: PublishTarget;
-  /**
-   * Per-client lockout after repeated bad API keys (default: 20 failures per minute, then a 1 min
-   * lockout that doubles up to 1 h). Pass an AuthThrottle to share/inspect it, or false to disable.
-   */
-  authThrottle?: AuthThrottle | Partial<ThrottleOptions> | false;
 }
 
 const MAX_REPLAY = 10_000;
