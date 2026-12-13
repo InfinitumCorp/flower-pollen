@@ -48,6 +48,11 @@ All settings are listed in [.env.example](.env.example).
 
 Callers authenticate with an `x-api-key` header. Stations may instead present a registered mTLS client certificate (see below).
 
+Repeated bad keys are throttled per client socket address (`X-Forwarded-For` is ignored): after 20 invalid
+`x-api-key` attempts within a minute, every keyed request from that address gets `429 too_many_requests` with
+a `Retry-After` header for 1 minute, doubling on each repeat lockout up to 1 hour. A valid key clears the count.
+Behind a reverse proxy all clients share the proxy's address, so put the rate limit in the proxy as well.
+
 
 | Role | Can |
 |---|---|
@@ -186,6 +191,7 @@ src/
   app.ts             Fastify routes + zod validation + auth
   db.ts              schema, tx helper
   auth.ts            hashed API keys, roles, station scoping
+  throttle.ts        per-client lockout after repeated invalid API keys
   ledger.ts          hash chain
   events.ts          post-commit event bus behind /v1/events
   commands.ts        Ed25519 signed station commands + verifyCommand()

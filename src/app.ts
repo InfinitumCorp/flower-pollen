@@ -17,6 +17,7 @@ import * as fleet from './domain/fleet.ts';
 import * as missions from './domain/missions.ts';
 import { createPx4Link, px4Status, removePx4Link } from './px4/links.ts';
 import type { Px4Bridge } from './px4/bridge.ts';
+import { AuthThrottle, type ThrottleOptions } from './throttle.ts';
 import * as maps from './domain/maps.ts';
 import type { PublishTarget } from './mapping/publish.ts';
 
@@ -87,6 +88,11 @@ export interface AppOptions {
    * FP_ARGUS_OBSERVE_URL and FP_ODIN_MAP_URL. Pass an object (even empty) to ignore the environment.
    */
   odin?: PublishTarget;
+  /**
+   * Per-client lockout after repeated bad API keys (default: 20 failures per minute, then a 1 min
+   * lockout that doubles up to 1 h). Pass an AuthThrottle to share/inspect it, or false to disable.
+   */
+  authThrottle?: AuthThrottle | Partial<ThrottleOptions> | false;
 }
 
 const MAX_REPLAY = 10_000;
@@ -131,10 +137,28 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
 
   app.decorateRequest('principal', null);
   app.addContentTypeParser(PROTOBUF_CONTENT_TYPE, { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
-  app.addHook('onRequest', async (req) => {
+  const throttle = opts.authThrottle === false ? null
+    : opts.authThrottle instanceof AuthThrottle ? opts.authThrottle
+    : new AuthThrottle(opts.authThrottle ?? {});
+  app.addHook('onRequest', async (req, reply) => {
     const key = req.headers['x-api-key'];
+    if (key === undefined) {
+      req.principal = authenticateCert(db, peerFingerprint(req));
+      return;
+    }
     // An API key wins when both are presented; otherwise a registered client certificate.
-    req.principal = typeof key === 'string' ? authenticate(db, key) : authenticateCert(db, peerFingerprint(req));
+    if (throttle) {
+      const waitMs = throttle.retryAfterMs(req.ip);
+      if (waitMs > 0) {
+        return reply.code(429).header('retry-after', String(Math.ceil(waitMs / 1000)))
+          .send({ error: 'too_many_requests', message: 'too many invalid API keys from this client; retry later' });
+      }
+    }
+    req.principal = typeof key === 'string' ? authenticate(db, key) : null;
+    if (throttle) {
+      if (req.principal) throttle.succeed(req.ip);
+      else if (throttle.fail(req.ip) > 0) req.log.warn({ ip: req.ip }, 'auth throttle: client locked out after repeated invalid API keys');
+    }
   });
 
   app.setErrorHandler((err, req, reply) => {
