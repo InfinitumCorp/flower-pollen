@@ -244,6 +244,29 @@ CREATE TABLE IF NOT EXISTS sensor_monitors (
   PRIMARY KEY (map_id, aircraft_id, sensor)
 );
 
+-- ARGUS survey requests. Accepting one creates a draft mission and nothing else.
+CREATE TABLE IF NOT EXISTS survey_tasks (
+  id           TEXT PRIMARY KEY,
+  external_id  TEXT NOT NULL UNIQUE,
+  source       TEXT NOT NULL CHECK (source = 'argus'),
+  kind         TEXT NOT NULL CHECK (kind = 'survey'),
+  mission_id   TEXT NOT NULL REFERENCES missions(id),
+  station_id   TEXT NOT NULL REFERENCES stations(id),
+  note         TEXT,
+  created_by   TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+
+-- Fleet position reports and survey-task status posts. The payload is not a command.
+CREATE TABLE IF NOT EXISTS external_deliveries (
+  id           TEXT PRIMARY KEY,
+  channel      TEXT NOT NULL CHECK (channel IN ('odin-fleet','argus-task')),
+  ref_id       TEXT,
+  created_at   TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  delivery     TEXT NOT NULL CHECK (delivery IN ('stored','posted','failed'))
+);
+
 -- What was handed to ODIN / ARGUS. The payload is the feed bundle, not a command.
 CREATE TABLE IF NOT EXISTS map_publications (
   id           TEXT PRIMARY KEY,

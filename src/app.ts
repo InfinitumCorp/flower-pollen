@@ -19,6 +19,9 @@ import { createPx4Link, px4Status, removePx4Link } from './px4/links.ts';
 import type { Px4Bridge } from './px4/bridge.ts';
 import { AuthThrottle, type ThrottleOptions } from './throttle.ts';
 import * as maps from './domain/maps.ts';
+import * as tasking from './domain/tasking.ts';
+import * as reports from './domain/reports.ts';
+import { releaseView } from './release.ts';
 import type { PublishTarget } from './mapping/publish.ts';
 
 declare module 'fastify' {
@@ -93,6 +96,12 @@ export interface AppOptions {
    * FP_ARGUS_OBSERVE_URL and FP_ODIN_MAP_URL. Pass an object (even empty) to ignore the environment.
    */
   odin?: PublishTarget;
+  /**
+   * Where a survey-task status document is posted. Omit to read FP_ARGUS_TASK_STATUS_URL
+   * and FP_ARGUS_TASK_STATUS_TOKEN. Pass an object (even empty) to ignore the environment.
+   * The request body cannot set this URL.
+   */
+  taskStatus?: { url?: string; token?: string };
 }
 
 const MAX_REPLAY = 10_000;
@@ -123,6 +132,10 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     feedToken: process.env.FP_ODIN_FEED_TOKEN,
     argusUrl: process.env.FP_ARGUS_OBSERVE_URL,
     mapUrl: process.env.FP_ODIN_MAP_URL,
+  };
+  const taskStatus = opts.taskStatus ?? {
+    url: process.env.FP_ARGUS_TASK_STATUS_URL,
+    token: process.env.FP_ARGUS_TASK_STATUS_TOKEN,
   };
 
   /** Fingerprint of a CA-verified client certificate on this connection, if any. */
@@ -181,6 +194,16 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   app.get('/health', async () => {
     one(db, 'SELECT 1');
     return { ok: true, service: 'flower-pollen' };
+  });
+  // Version and which integrations are configured. Booleans only: no URLs and no tokens.
+  app.get('/v1/release', async (req) => {
+    who(req, ...ROLES);
+    return releaseView({
+      px4Enabled: !!px4.bridge,
+      odinFeed: !!odin.feedUrl,
+      argusObserve: !!odin.argusUrl,
+      argusTaskStatus: !!taskStatus.url,
+    });
   });
 
   // ---- API keys ----
@@ -397,6 +420,42 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const p = who(req, 'commander', 'operator');
     reply.status(201);
     return missions.createMission(db, p, MissionBody.parse(req.body));
+  });
+  // ARGUS survey tasking. Creates a draft only. Kind is survey; unknown fields are rejected.
+  const SurveyTaskBody = MissionBody.extend({
+    source: z.literal('argus'),
+    externalId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/, 'external id'),
+    kind: z.literal('survey'),
+    note: z.string().max(280).optional(),
+  }).strict();
+  app.post('/v1/tasking', async (req, reply) => {
+    const p = who(req, 'commander', 'operator');
+    const result = tasking.acceptSurveyTask(db, p, SurveyTaskBody.parse(req.body));
+    reply.status(result.created ? 201 : 200);
+    return result.task;
+  });
+  app.get('/v1/tasking', async (req) => {
+    const p = who(req, ...ROLES);
+    const q = z.object({ externalId: z.string().max(128).optional() }).parse(req.query);
+    return tasking.listSurveyTasks(db, p, q.externalId);
+  });
+  app.get('/v1/tasking/:id', async (req) => {
+    const p = who(req, ...ROLES);
+    return tasking.getSurveyTask(db, p, IdParam.parse(req.params).id);
+  });
+  app.post('/v1/tasking/:id/notify', async (req) => {
+    const p = who(req, 'commander', 'operator');
+    return tasking.notifySurveyTask(db, p, IdParam.parse(req.params).id, taskStatus);
+  });
+  // Ownship positions for ODIN. Preview does not call out; publish does, when a feed URL is set.
+  app.get('/v1/reports/odin', async (req) => {
+    const p = who(req, ...ROLES);
+    const built = reports.fleetPositionReports(db, p);
+    return { reports: built };
+  });
+  app.post('/v1/reports/odin', async (req) => {
+    const p = who(req, 'commander', 'operator');
+    return reports.publishFleetReport(db, p, odin);
   });
   app.get('/v1/missions/:id', async (req) => { who(req, ...READERS); return missions.getMission(db, IdParam.parse(req.params).id); });
   app.get('/v1/missions/:id/cells', async (req) => { who(req, ...READERS); return missions.listCells(db, IdParam.parse(req.params).id); });

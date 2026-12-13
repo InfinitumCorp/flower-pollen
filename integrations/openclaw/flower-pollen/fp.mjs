@@ -25,6 +25,10 @@ Read
   maps
   map <mapId>                    occupancy summary
   feeds <mapId>                  ODIN/ARGUS bundle (read-only)
+  tasks [--external ID]          ARGUS survey tasks (read-only)
+  task <taskId>
+  report                         ODIN ownship position preview (read-only)
+  release                        version and which integrations are configured
   events [--types a.,b.] [--seconds N] [--max N]   watch live events briefly
 
 Safety actions (need --yes; ask a person first)
@@ -135,6 +139,10 @@ async function run({ cmd, args, flags }) {
     case 'maps': return api('GET', '/v1/maps');
     case 'map': return api('GET', `/v1/maps/${need(args[0], 'mapId')}`);
     case 'feeds': return api('GET', `/v1/maps/${need(args[0], 'mapId')}/feeds`);
+    case 'tasks': return api('GET', '/v1/tasking' + qs({ externalId: flags.external }));
+    case 'task': return api('GET', `/v1/tasking/${need(args[0], 'taskId')}`);
+    case 'report': return api('GET', '/v1/reports/odin');
+    case 'release': return api('GET', '/v1/release');
     case 'events': return events(flags);
     case 'ack': confirmGate(flags, 'ack'); await api('POST', `/v1/alerts/${need(args[0], 'alertId')}/ack`); return { acknowledged: Number(args[0]) };
     case 'recall': confirmGate(flags, 'recall');

@@ -1,6 +1,6 @@
 {
   "name": "flower-pollen-backend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Fleet operations backend for Flower(TM) stations and POLLEN(TM) swarms",
   "type": "module",
@@ -12,13 +12,14 @@
     "start": "node src/server.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
     "notices": "node scripts/notices.mjs",
     "openclaw:install": "node scripts/install-openclaw-skill.mjs"
   },
   "dependencies": {
     "fastify": "^5.12.8",
     "h3-js": "4.5.0",
-    "protobufjs": "7.5.4",
+    "protobufjs": "7.6.6",
     "zod": "^3.25.76"
   },
   "devDependencies": {
