@@ -91,18 +91,29 @@ export function sealSecret(purpose: string, id: string, plaintext: string): stri
 /**
  * Opens a value produced by `sealSecret`. A legacy value (valid UTF-8 that is not an INF5 envelope)
  * passes through unchanged so pre-inf512 rows keep working; they migrate on their next write.
+ *
+ * Fail-closed: anything whose base64 decodes to a valid INF5 header is an envelope, so a tampered
+ * envelope, one moved to another record id, or one opened under the wrong master key throws
+ * instead of coming back as its own ciphertext. With `strict` (sealed files), nothing falls back.
  */
-export function unsealSecret(purpose: string, id: string, stored: string): string {
+export function unsealSecret(purpose: string, id: string, stored: string, opts: { strict?: boolean } = {}): string {
   const k = master();
   if (!k) throw new Inf5Error('FP_MASTER_KEY not configured');
   const trim = stored.trim();
+  const env = Buffer.from(trim, 'base64');
   try {
-    const env = Buffer.from(trim, 'base64');
     return Buffer.from(openGcm(k, infoOf(purpose, id), env)).toString('utf8');
   } catch (err) {
-    if (err instanceof Inf5Error && looksLikeText(stored)) return stored; // legacy plaintext
+    if (err instanceof Inf5Error && !opts.strict && !hasInf5Header(env) && looksLikeText(stored)) {
+      return stored; // legacy plaintext
+    }
     throw err;
   }
+}
+
+function hasInf5Header(d: Uint8Array): boolean {
+  if (d.length < 8) return false;
+  try { parseHeader(d); return true; } catch { return false; }
 }
 
 const looksLikeText = (s: string) => !/[^\x20-\x7e\r\n\t+/=]/.test(s.slice(0, 256)) && !s.startsWith('INF5');
@@ -120,7 +131,7 @@ export function readSigningKeyPem(path: string): string {
   const m = /^ENC\[INF5:([A-Za-z0-9+/=\r\n]+)\]\s*$/s.exec(raw);
   if (!m) return raw;
   if (!master()) warnOnce('master', 'signing key file is inf512-v1-sealed but FP_MASTER_KEY is not set');
-  else return unsealSecret(SIG_PURPOSE, path, m[1]);
+  else return unsealSecret(SIG_PURPOSE, path, m[1], { strict: true });
   throw new Inf5Error(`cannot open sealed signing key ${path} without FP_MASTER_KEY`);
 }
 
