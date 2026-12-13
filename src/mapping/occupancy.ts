@@ -149,6 +149,8 @@ export class OccupancyOctree {
    * sensor cell) are free. The endpoint cell is occupied when `hit` is set.
    */
   integrateRay(origin: Vec3, end: Vec3, hit: boolean): { updated: number } {
+    // The walk never reaches a NaN or infinite cell; it would run to the cap and store junk keys.
+    if (![origin.x, origin.y, origin.z, end.x, end.y, end.z].every(Number.isFinite)) return { updated: 0 };
     const [ex, ey, ez] = this.indexAt(end);
     const endKey = `${ex},${ey},${ez}`;
     const seen = new Set<string>();
