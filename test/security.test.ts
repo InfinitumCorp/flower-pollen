@@ -1,9 +1,7 @@
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:https';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -12,6 +10,7 @@ import { buildApp } from '../src/app.ts';
 import { createApiKey } from '../src/auth.ts';
 import { type SignedCommand, loadOrCreateSigner, verifyCommand } from '../src/commands.ts';
 import { encodeTelemetryBatch } from '../src/proto.ts';
+import { makeDevPki, pkiDir } from './pki-helper.ts';
 
 const area = [[0.001, 0], [0.004, 0], [0.004, 0.003], [0.001, 0.003]];
 
@@ -137,10 +136,8 @@ describe('signed commands and protobuf telemetry', () => {
 });
 
 describe('mTLS station certificates', () => {
-  const pki = mkdtempSync(join(tmpdir(), 'fp-pki-')).replace(/\\/g, '/');
-  const gen = spawnSync('bash', ['scripts/dev-pki.sh', pki, 'FLOWER-T1'], { encoding: 'utf8' });
-  const skip = gen.status !== 0 ? `dev PKI unavailable (needs bash + openssl): ${gen.stderr?.slice(0, 200)}` : false;
-  const f = (n: string) => readFileSync(join(pki, n));
+  const skip = makeDevPki('FLOWER-T1');
+  const f = (n: string) => readFileSync(join(pkiDir, n));
 
   let db: DB;
   let app: FastifyInstance;
