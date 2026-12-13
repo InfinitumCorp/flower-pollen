@@ -83,6 +83,11 @@ export interface AppOptions {
   authThrottle?: AuthThrottle | Partial<ThrottleOptions> | false;
   /** Keep-alive interval for /v1/events; the caller's key is re-checked on each tick. */
   sseHeartbeatMs?: number;
+  /**
+   * Most bytes /v1/events may hold in memory for one client (default 4 MiB). A live stream that goes
+   * over is dropped and a replay is cut short; either way the client resumes with Last-Event-ID.
+   */
+  sseMaxBufferedBytes?: number;
   /** Ed25519 key for signing station commands; an ephemeral key is generated if omitted. */
   signer?: Signer;
   /** Internal CA that issues station client certificates (enables /v1/device-certs and mTLS auth). */
@@ -108,6 +113,7 @@ export interface AppOptions {
 }
 
 const MAX_REPLAY = 10_000;
+const MAX_SSE_BUFFERED_BYTES = 4 * 1024 * 1024;
 
 /**
  * Which Flower(TM) an event belongs to, for scoping station subscriptions.
@@ -262,6 +268,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
 
     reply.hijack();
     const res = reply.raw;
+    const maxBuffered = opts.sseMaxBufferedBytes ?? MAX_SSE_BUFFERED_BYTES;
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
@@ -275,11 +282,13 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     let cursor = lastId;
     if (lastId > 0) {
       let replayed = 0;
-      for (let page = ledger.list(db, cursor, 1000); page.length && replayed < MAX_REPLAY; page = ledger.list(db, cursor, 1000)) {
+      const full = () => replayed >= MAX_REPLAY || res.writableLength > maxBuffered;
+      for (let page = ledger.list(db, cursor, 1000); page.length && !full(); page = ledger.list(db, cursor, 1000)) {
         for (const e of page) {
           cursor = e.seq;
           replayed++;
           if (visible(e)) send(e);
+          if (full()) break;
         }
       }
       // More missed events than one replay allows: tell the client where we stopped (the `id:` moves
@@ -292,7 +301,13 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const unsubscribe = subscribe((e) => {
       if (e.seq <= cursor) return;
       cursor = e.seq;
-      if (visible(e)) send(e);
+      if (!visible(e)) return;
+      send(e);
+      // The client is not keeping up. end() would keep the backlog in memory, so drop the connection.
+      if (res.writableLength > maxBuffered) {
+        res.destroy();
+        close();
+      }
     });
     const heartbeat = setInterval(() => {
       if (!stillValid(p, key)) return close(); // key/cert revoked or rotated
@@ -302,7 +317,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
       openStreams.delete(close);
       clearInterval(heartbeat);
       unsubscribe();
-      if (!res.writableEnded) res.end();
+      if (!res.writableEnded && !res.destroyed) res.end();
     };
     openStreams.add(close);
     req.raw.on('close', close);

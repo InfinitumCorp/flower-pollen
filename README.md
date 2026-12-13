@@ -145,6 +145,8 @@ A rejected or rolled-back request never appears.
 * Each event's `id` is its ledger sequence number. Reconnect with a `Last-Event-ID` header to receive what was missed.
   One reconnect replays at most 10,000 events; if more were missed, the server sends a `replay_truncated` event
   (whose `id` is where it stopped) and closes the stream, so the client reconnects and receives the next batch.
+* The server holds at most 4 MiB of unsent events per client. A replay that reaches this is cut short with
+  `replay_truncated`; a live stream that falls further behind is dropped. Either way, reconnect with `Last-Event-ID`.
 * `?types=mission.,alert.` filters by event-type prefix.
 * Station keys only see events for their own Flower™ and never see key-management events.
 * The caller's key or certificate is re-checked at every keep-alive (15 s). If it has been revoked or rotated, the stream is closed.
