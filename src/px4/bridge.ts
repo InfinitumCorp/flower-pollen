@@ -153,6 +153,9 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
   const runCommand = async (sock: dgram.Socket, vehicle: Vehicle, command: number, params: readonly number[]) => {
     const target = targetOf(vehicle);
     if (target < 1) throw new Error('vehicle system id unknown');
+    // MAVLink replies carry no request id. One that is already buffered answers an earlier send
+    // (typically a late ACK after a timeout) and must not be taken as the answer to this one.
+    vehicle.ackInbox = vehicle.ackInbox.filter((a) => a.command !== command);
     send(sock, vehicle, MSG.COMMAND_LONG, commandLongPayload(command, target, AUTOPILOT_COMPONENT_ID, params));
     const result = await waitAck(vehicle, command);
     if (result !== MAV_RESULT_ACCEPTED && result !== MAV_RESULT_IN_PROGRESS) {
@@ -181,6 +184,8 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
       } else if (action.op === 'upload') {
         const target = targetOf(vehicle);
         if (target < 1) throw new Error('vehicle system id unknown');
+        vehicle.requestInbox = []; // left over from an earlier upload, see runCommand
+        vehicle.missionAckInbox = [];
         send(sock, vehicle, MSG.MISSION_COUNT, missionCountPayload(action.items.length, target, AUTOPILOT_COMPONENT_ID));
         for (let seq = 0; seq < action.items.length; seq++) {
           await waitRequest(vehicle, seq);
