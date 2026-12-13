@@ -34,12 +34,17 @@ All settings are listed in [.env.example](.env.example).
 | `FP_DB_PATH` | `./data/flower-pollen.db` | `:memory:` for ephemeral |
 | `FP_SWEEP_MS` | `5000` | safety sweep interval |
 | `FP_TELEMETRY_RETENTION_DAYS` | `30` | raw telemetry older than this is deleted; the ledger keeps mission and state history |
+| `FP_MASTER_KEY` | | 64 random bytes (hex or base64); seals the signing key file ([encryption](SECURITY-ENCRYPTION.md)) |
+| `ENC_VOLUME_KEY` | | 64 random bytes (hex or base64); seals the database file ([encryption](SECURITY-ENCRYPTION.md)) |
+| `FP_CHECKPOINT_MS` | `30000` | how often an encrypted database is resealed to disk |
 | `FP_SIGNING_KEY_PATH` | `./data/command-signing-key.pem` | Ed25519 command-signing key, created on first run |
 | `FP_TLS_CERT` / `FP_TLS_KEY` | | serve HTTPS (TLS 1.3) |
 | `FP_CA_CERT` | | internal device CA: enables station client certificates (mTLS) |
 | `FP_PX4_ENABLED` | off | `1` opens the PX4/MAVLink swarm link ([docs/px4.md](docs/px4.md)) |
 | `FP_PX4_ALLOW_REMOTE` | off | `1` allows non-loopback PX4 endpoints; fixed at process start |
 | `FP_PX4_POLL_MS` | `500` | how often new signed commands are dispatched to linked vehicles |
+| `FP_AUTH_MAX_FAILURES` | `20` | invalid API keys per window before a client is locked out; `0` disables ([roles](#roles)) |
+| `FP_AUTH_WINDOW_MS` / `FP_AUTH_LOCKOUT_MS` / `FP_AUTH_MAX_LOCKOUT_MS` | `60000` / `60000` / `3600000` | throttle window, first lockout, lockout cap |
 | `FP_ODIN_FEED_URL` | | `POST` target for ODIN° `ExternalReport` batches. Unset: publish only stores the bundle |
 | `FP_ODIN_FEED_TOKEN` | | Bearer token for that feed |
 | `FP_ARGUS_OBSERVE_URL` | | Adapter that accepts >_ARGUS observation records |
@@ -47,9 +52,18 @@ All settings are listed in [.env.example](.env.example).
 | `FP_ARGUS_TASK_STATUS_URL` | | Where survey-task status is posted. Unset: notify only stores it |
 | `FP_ARGUS_TASK_STATUS_TOKEN` | | Bearer token for that status URL |
 
+Numeric settings must be whole numbers in range (intervals 10 ms to 2147483647 ms, retention 1 to 36500 days, port 0 to 65535, auth throttle times at least 1000 ms). Otherwise the server prints every bad value and exits with code 1 before it opens the database.
+
 ## Roles
 
 Callers authenticate with an `x-api-key` header. Stations may instead present a registered mTLS client certificate (see below).
+
+Repeated bad keys are throttled per client socket address (`X-Forwarded-For` is ignored): after 20 invalid
+`x-api-key` attempts within a minute, every keyed request from that address gets `429 too_many_requests` with
+a `Retry-After` header for 1 minute, doubling on each repeat lockout up to 1 hour. A valid key clears the count.
+Behind a reverse proxy all clients share the proxy's address, so put the rate limit in the proxy as well.
+Tune it with `FP_AUTH_MAX_FAILURES` (default `20`; `0` turns the throttle off), `FP_AUTH_WINDOW_MS` (`60000`),
+`FP_AUTH_LOCKOUT_MS` (`60000`) and `FP_AUTH_MAX_LOCKOUT_MS` (`3600000`, must be at least the lockout).
 
 
 | Role | Can |
@@ -140,6 +154,24 @@ A rejected or rolled-back request never appears.
 `GET /v1/keys` lists keys without hashes. `POST /v1/keys/:id/rotate` (commander) or `POST /v1/me/rotate` (any key, for itself)
 issues a replacement with the same name, role and station binding. The old key stops working at once.
 
+### Rotating `FP_MASTER_KEY`
+
+This re-seals the command-signing key file. The signing key itself stays the same, so stations need no changes.
+Run it with the same `FP_SIGNING_KEY_PATH` value the server uses, because the path is bound into the encryption.
+Supply both keys through the environment (a secret manager or a private env file), not on the command line:
+
+1. Set `FP_MASTER_KEY` to the current key and `FP_MASTER_KEY_NEW` to the replacement.
+2. Run `npm run rotate-master-key`. It refuses to change anything if the current key does not open the file.
+3. Set `FP_MASTER_KEY` to the new value, remove `FP_MASTER_KEY_NEW`, and restart the server.
+4. Once the server has started, remove the `.pre-rotate-*` backup. It still opens with the old key
+   (or is plaintext, if the file was never sealed).
+
+If the old key may have leaked together with the key file, rotating the master key is not enough:
+the signing key itself must be replaced and stations re-pinned.
+
+The database key has its own offline command, `npm run rotate-volume-key`
+(see [encryption](SECURITY-ENCRYPTION.md#rotating-enc_volume_key)).
+
 ## OpenClaw
 
 The `flower-pollen` [OpenClaw](https://github.com/openclaw/openclaw) skill in `integrations/openclaw/flower-pollen`
@@ -203,6 +235,7 @@ src/
   app.ts             Fastify routes + zod validation + auth
   db.ts              schema, tx helper
   auth.ts            hashed API keys, roles, station scoping
+  throttle.ts        per-client lockout after repeated invalid API keys
   ledger.ts          hash chain
   events.ts          post-commit event bus behind /v1/events
   commands.ts        Ed25519 signed station commands + verifyCommand()

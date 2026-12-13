@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
-import { type DB, one, tx } from './db.ts';
+import { type DB, one, persistCommands, tx } from './db.ts';
 import { HttpError } from './errors.ts';
 import * as ledger from './ledger.ts';
 import { type LedgerEvent, subscribe } from './events.ts';
@@ -17,6 +17,7 @@ import * as fleet from './domain/fleet.ts';
 import * as missions from './domain/missions.ts';
 import { createPx4Link, px4Status, removePx4Link } from './px4/links.ts';
 import type { Px4Bridge } from './px4/bridge.ts';
+import { AuthThrottle, type ThrottleOptions } from './throttle.ts';
 import * as maps from './domain/maps.ts';
 import * as tasking from './domain/tasking.ts';
 import * as reports from './domain/reports.ts';
@@ -72,6 +73,11 @@ const IdParam = params({ id: uuid });
 
 export interface AppOptions {
   logger?: boolean;
+  /**
+   * Per-client lockout after repeated bad API keys (default: 20 failures per minute, then a 1 min
+   * lockout that doubles up to 1 h). Pass an AuthThrottle to share/inspect it, or false to disable.
+   */
+  authThrottle?: AuthThrottle | Partial<ThrottleOptions> | false;
   /** Keep-alive interval for /v1/events; the caller's key is re-checked on each tick. */
   sseHeartbeatMs?: number;
   /** Ed25519 key for signing station commands; an ephemeral key is generated if omitted. */
@@ -144,10 +150,28 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
 
   app.decorateRequest('principal', null);
   app.addContentTypeParser(PROTOBUF_CONTENT_TYPE, { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
-  app.addHook('onRequest', async (req) => {
+  const throttle = opts.authThrottle === false ? null
+    : opts.authThrottle instanceof AuthThrottle ? opts.authThrottle
+    : new AuthThrottle(opts.authThrottle ?? {});
+  app.addHook('onRequest', async (req, reply) => {
     const key = req.headers['x-api-key'];
+    if (key === undefined) {
+      req.principal = authenticateCert(db, peerFingerprint(req));
+      return;
+    }
     // An API key wins when both are presented; otherwise a registered client certificate.
-    req.principal = typeof key === 'string' ? authenticate(db, key) : authenticateCert(db, peerFingerprint(req));
+    if (throttle) {
+      const waitMs = throttle.retryAfterMs(req.ip);
+      if (waitMs > 0) {
+        return reply.code(429).header('retry-after', String(Math.ceil(waitMs / 1000)))
+          .send({ error: 'too_many_requests', message: 'too many invalid API keys from this client; retry later' });
+      }
+    }
+    req.principal = typeof key === 'string' ? authenticate(db, key) : null;
+    if (throttle) {
+      if (req.principal) throttle.succeed(req.ip);
+      else if (throttle.fail(req.ip) > 0) req.log.warn({ ip: req.ip }, 'auth throttle: client locked out after repeated invalid API keys');
+    }
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -509,6 +533,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     requireStationScope(p, id);
     fleet.getStationRow(db, id);
     const q = z.object({ after: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(1000).default(200) }).parse(req.query);
+    persistCommands(db); // a counter a station has seen must survive a crash
     return listCommands(db, id, q.after, q.limit);
   });
   app.post('/v1/stations/:id/commands/:commandId/ack', async (req, reply) => {

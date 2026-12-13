@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { encVolumeKey, openVolumeFile, sealVolumeFile } from './secrets.ts';
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { encVolumeKey, isSealedVolume, openVolumeFile, sealVolumeFile } from './secrets.ts';
 import { discard, flush } from './events.ts';
 
 export type DB = DatabaseSync;
@@ -296,57 +296,122 @@ export function openDb(path = ':memory:'): DB {
   let db: DB;
   if (volumeEncryptionActive(path)) {
     // Whole-file at-rest sealing (inf512-v1 XTS+HMAC, ENC_VOLUME_KEY): the DB lives in memory while
-    // the process runs and is resealed to disk by closeAndSeal(). A legacy plaintext DB migrates on
-    // this first open + reseal cycle.
+    // the process runs and is resealed to disk by checkpointDb()/closeDb().
+    const buf = readVolumeFileForDb(path); // before creating the in-memory DB, so a failure leaks nothing
     db = new DatabaseSync(':memory:');
-    const buf = readVolumeFileForDb(path);
     if (buf) db.deserialize(buf);
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-    (db as VolumeDb)[VOLUME_PATH] = path;
+    (db as VolumeDb)[VOLUME] = { path, savedChanges: 0, savedCommand: 0 };
   } else {
     db = new DatabaseSync(path);
     db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   }
   db.exec(SCHEMA);
   migrate(db);
+  // Seal straight away: a new database exists on disk from the start, and a plaintext one is migrated now.
+  saveVolume(db);
   return db;
 }
 
-interface VolumeDb { [VOLUME_PATH]?: string }
+interface Volume {
+  path: string;
+  /** total_changes() and newest station command as of the last sealed snapshot on disk. */
+  savedChanges: number;
+  savedCommand: number;
+}
+interface VolumeDb { [VOLUME]?: Volume }
+
+/** Symbol under which openDb stashes the state of a volume-sealed database. */
+const VOLUME = Symbol('fp.volume');
 
 /** True when whole-file at-rest encryption applies to this path: real file + ENC_VOLUME_KEY set. */
 const volumeEncryptionActive = (path: string) => path !== ':memory:' && encVolumeKey() !== null;
 
-/** Decrypts the sealed database file; passthrough (returns plaintext) for legacy unsealed files. */
+const SQLITE_MAGIC = Buffer.from('SQLite format 3\0');
+
+/** Returns the plaintext database image for a sealed or legacy plaintext file, or null for a new one. */
 function readVolumeFileForDb(path: string): Buffer | null {
   if (!existsSync(path)) return null;
   try {
-    return openVolumeFile(path, readFileSync(path));
+    let data = readFileSync(path);
+    if (data.length === 0) return null;
+    if (isSealedVolume(data)) return openVolumeFile(path, data);
+    if (!data.subarray(0, SQLITE_MAGIC.length).equals(SQLITE_MAGIC)) {
+      throw new Error('file is neither a sealed volume nor a SQLite database');
+    }
+    // Legacy plaintext. An in-memory database cannot open a WAL-mode image, and recent writes may
+    // still be in the -wal file, so fold the WAL back into the main file before reading it.
+    const legacy = new DatabaseSync(path);
+    try {
+      const mode = (legacy.prepare('PRAGMA journal_mode = DELETE').get() as { journal_mode: string }).journal_mode;
+      if (mode !== 'delete') throw new Error('cannot leave WAL mode; is another process using the database?');
+    } finally {
+      legacy.close();
+    }
+    data = readFileSync(path);
+    return data;
   } catch (err) {
     throw new Error(`cannot open encrypted database ${path}: ${(err as Error).message}`);
   }
 }
 
-/** Symbol under which openDb stashes the on-disk path of a volume-sealed database. */
-const VOLUME_PATH = Symbol('fp.volumePath');
+const totalChanges = (db: DB) => Number((db.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
+const newestCommand = (db: DB) =>
+  Number((db.prepare('SELECT coalesce(max(rowid), 0) AS n FROM station_commands').get() as { n: number }).n);
+
+/** serialize -> AES-256-XTS+HMAC seal -> fsync'd temp file -> atomic rename over the database file. */
+function saveVolume(db: DB) {
+  const volume = (db as VolumeDb)[VOLUME];
+  if (!volume) return;
+  const changes = totalChanges(db);
+  const command = newestCommand(db);
+  const sealed = sealVolumeFile(volume.path, Buffer.from(db.serialize()));
+  const tmp = `${volume.path}.tmp`;
+  const fd = openSync(tmp, 'w', 0o600);
+  try {
+    writeFileSync(fd, sealed);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, volume.path);
+  volume.savedChanges = changes;
+  volume.savedCommand = command;
+}
 
 /**
- * Closes a database, resealing it to disk first when volume encryption is active for it:
- * serialize -> AES-256-XTS+HMAC seal -> atomic write of the file. Returns true when a sealed
+ * Reseals a volume-encrypted database if rows changed since the last snapshot, so a crash loses at
+ * most one checkpoint interval. No-op for plain databases and inside a transaction.
+ * Returns true when a snapshot was written.
+ */
+export function checkpointDb(db: DB): boolean {
+  const volume = (db as VolumeDb)[VOLUME];
+  if (!volume || db.isTransaction || totalChanges(db) === volume.savedChanges) return false;
+  saveVolume(db);
+  return true;
+}
+
+/**
+ * Checkpoints only if a station command was issued since the last snapshot. Call before handing
+ * commands out: a station rejects counters it has already executed, so a counter it has seen must
+ * not be rolled back by a crash.
+ */
+export function persistCommands(db: DB): boolean {
+  const volume = (db as VolumeDb)[VOLUME];
+  if (!volume || newestCommand(db) === volume.savedCommand) return false;
+  return checkpointDb(db);
+}
+
+/**
+ * Closes a database, resealing it to disk first when volume encryption is active for it. If sealing
+ * fails the database stays open, so nothing held in memory is discarded. Returns true when a sealed
  * snapshot was written. Plain databases just close.
  */
 export function closeDb(db: DB): boolean {
-  const path: string | undefined = (db as VolumeDb)[VOLUME_PATH];
-  if (!path) {
-    db.close();
-    return false;
-  }
-  const plain = Buffer.from(db.serialize());
+  const sealed = !!(db as VolumeDb)[VOLUME];
+  saveVolume(db);
   db.close();
-  const sealed = sealVolumeFile(path, plain);
-  writeFileSync(`${path}.tmp`, sealed);
-  renameSync(`${path}.tmp`, path);
-  return true;
+  return sealed;
 }
 
 /** Brings databases created by older versions up to the current schema. */
