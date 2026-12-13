@@ -156,6 +156,9 @@ A rejected or rolled-back request never appears.
 `GET /v1/keys` lists keys without hashes. `POST /v1/keys/:id/rotate` (commander) or `POST /v1/me/rotate` (any key, for itself)
 issues a replacement with the same name, role and station binding. The old key stops working at once.
 
+`DELETE /v1/keys/:id` (commander) revokes a key. The last active commander key cannot be revoked (`409`), because no
+other role can create a new one. Rotate it, or create a second commander key first.
+
 ### Rotating `FP_MASTER_KEY`
 
 This re-seals the command-signing key file. The signing key itself stays the same, so stations need no changes.

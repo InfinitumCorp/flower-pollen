@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { type DB, all, one, run, now, tx } from './db.ts';
 import { record } from './ledger.ts';
-import { HttpError, forbidden } from './errors.ts';
+import { HttpError, conflict, forbidden } from './errors.ts';
 
 /** `agent`: an AI assistant (OpenClaw). Reads like an auditor; may only recall/abort/return and ack alerts. */
 export type Role = 'commander' | 'operator' | 'station' | 'auditor' | 'agent';
@@ -27,7 +27,13 @@ export function createApiKey(db: DB, actor: string, name: string, role: Role, st
   return { id, key };
 }
 
+/** Refuses to revoke the last active commander key: no other role can create keys, so it could not be undone. */
 export function revokeApiKey(db: DB, actor: string, id: string) {
+  const target = one(db, 'SELECT role FROM api_keys WHERE id = ? AND revoked_at IS NULL', id);
+  if (target?.role === 'commander'
+    && !one(db, `SELECT 1 FROM api_keys WHERE role = 'commander' AND revoked_at IS NULL AND id != ?`, id)) {
+    throw conflict('cannot revoke the last active commander key; rotate it or create another commander key first');
+  }
   const res = run(db, 'UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', now(), id);
   if (res.changes === 0) throw new HttpError(404, 'not_found', 'active key not found');
   record(db, actor, 'api_key.revoked', { id });
