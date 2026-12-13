@@ -46,7 +46,9 @@ export function sphericalToCartesian(r: SphericalReturn): Point3 | null {
   const range = rangeOf(r);
   if (range === null || range <= 0) return null;
   const p = direction(r.azimuthRad, r.elevationRad);
-  return { x: p.x * range, y: p.y * range, z: p.z * range, intensity: r.intensity };
+  const out = { x: p.x * range, y: p.y * range, z: p.z * range, intensity: r.intensity };
+  // A non-finite angle gives NaN, which would slip past every range comparison downstream.
+  return Number.isFinite(out.x + out.y + out.z) ? out : null;
 }
 
 const cartesianDriver: LidarDriver = {

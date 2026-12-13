@@ -37,6 +37,9 @@ const ring = z.array(lonLat).min(3).max(500);
 const uuid = z.string().uuid();
 const sha = z.string().regex(/^[a-f0-9]{64}$/, 'lowercase hex sha256');
 const pct = z.number().min(0).max(100);
+// JSON such as 1e999 parses to Infinity, which plain z.number() accepts.
+const finite = z.number().finite();
+const coord = z.coerce.number().finite();
 
 const StationBody = z.object({
   callsign: z.string().min(1).max(64),
@@ -637,7 +640,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const { id } = IdParam.parse(req.params);
     stationMap(p, id);
     const q = z.object({
-      x: z.coerce.number(), y: z.coerce.number(), z: z.coerce.number(),
+      x: coord, y: coord, z: coord,
     }).parse(req.query);
     return maps.queryMap(db, id, q);
   });
@@ -665,10 +668,10 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   });
   app.post('/v1/maps/:id/lidar', async (req) => {
     const p = who(req, 'commander', 'operator', 'station');
-    const point = z.object({ x: z.number(), y: z.number(), z: z.number(), intensity: z.number().optional() });
+    const point = z.object({ x: finite, y: finite, z: finite, intensity: finite.optional() });
     const ret = z.object({
-      azimuthRad: z.number(), elevationRad: z.number(),
-      rangeM: z.number().optional(), rangeMm: z.number().optional(), intensity: z.number().optional(),
+      azimuthRad: finite, elevationRad: finite,
+      rangeM: finite.optional(), rangeMm: finite.optional(), intensity: finite.optional(),
     });
     const b = z.object({
       aircraftId: uuid,
@@ -696,12 +699,12 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
       pose: poseBody,
       beams: z.array(z.object({
         id: z.string().min(1).max(64),
-        azimuthRad: z.number(),
-        elevationRad: z.number(),
+        azimuthRad: finite,
+        elevationRad: finite,
         minRangeM: z.number().min(0).max(100).default(0.15),
         maxRangeM: z.number().min(0.2).max(40).default(8),
       })).min(1).max(64),
-      returns: z.array(z.object({ beamId: z.string().min(1).max(64), rangeM: z.number().nullable() })).min(1).max(64),
+      returns: z.array(z.object({ beamId: z.string().min(1).max(64), rangeM: finite.nullable() })).min(1).max(64),
     }).parse(req.body);
     return maps.ingestSonar(db, p, IdParam.parse(req.params).id, b);
   });
@@ -710,7 +713,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const { id } = IdParam.parse(req.params);
     stationMap(p, id);
     const q = z.object({
-      x: z.coerce.number().optional(), y: z.coerce.number().optional(), z: z.coerce.number().optional(),
+      x: coord.optional(), y: coord.optional(), z: coord.optional(),
     }).parse(req.query);
     const near = q.x === undefined ? null : { x: q.x, y: q.y ?? 0, z: q.z ?? 0 };
     return maps.landingSite(db, id, near);
