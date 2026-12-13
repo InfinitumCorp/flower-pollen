@@ -151,6 +151,21 @@ A rejected or rolled-back request never appears.
 `GET /v1/keys` lists keys without hashes. `POST /v1/keys/:id/rotate` (commander) or `POST /v1/me/rotate` (any key, for itself)
 issues a replacement with the same name, role and station binding. The old key stops working at once.
 
+### Rotating `FP_MASTER_KEY`
+
+This re-seals the command-signing key file. The signing key itself stays the same, so stations need no changes.
+Run it with the same `FP_SIGNING_KEY_PATH` value the server uses, because the path is bound into the encryption.
+Supply both keys through the environment (a secret manager or a private env file), not on the command line:
+
+1. Set `FP_MASTER_KEY` to the current key and `FP_MASTER_KEY_NEW` to the replacement.
+2. Run `npm run rotate-master-key`. It refuses to change anything if the current key does not open the file.
+3. Set `FP_MASTER_KEY` to the new value, remove `FP_MASTER_KEY_NEW`, and restart the server.
+4. Once the server has started, remove the `.pre-rotate-*` backup. It still opens with the old key
+   (or is plaintext, if the file was never sealed).
+
+If the old key may have leaked together with the key file, rotating the master key is not enough:
+the signing key itself must be replaced and stations re-pinned.
+
 ## OpenClaw
 
 The `flower-pollen` [OpenClaw](https://github.com/openclaw/openclaw) skill in `integrations/openclaw/flower-pollen`

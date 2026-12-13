@@ -19,7 +19,11 @@
  *   - Legacy plaintext data migrates on write (signing key: resealed when rotated/saved; DB: resealed
  *     on the first clean shutdown); reads accept both forms.
  */
-import { readFileSync, statSync } from 'node:fs';
+import { createPrivateKey } from 'node:crypto';
+import {
+  closeSync, copyFileSync, chmodSync, constants, fsyncSync, openSync,
+  readFileSync, realpathSync, renameSync, statSync, writeFileSync,
+} from 'node:fs';
 import {
   Inf5Error,
   MASTER_LEN,
@@ -121,6 +125,7 @@ const looksLikeText = (s: string) => !/[^\x20-\x7e\r\n\t+/=]/.test(s.slice(0, 25
 // ---------- File at rest: signing-key PEM ----------
 
 const SIG_PURPOSE = 'command-signing-key';
+const SEALED_FILE = /^ENC\[INF5:([A-Za-z0-9+/=\r\n]+)\]\s*$/s;
 
 /**
  * Reads a command-signing key file. Sealed files (`ENC[INF5:<base64>]`) are opened with the master
@@ -128,7 +133,7 @@ const SIG_PURPOSE = 'command-signing-key';
  */
 export function readSigningKeyPem(path: string): string {
   const raw = readFileSync(path, 'utf8');
-  const m = /^ENC\[INF5:([A-Za-z0-9+/=\r\n]+)\]\s*$/s.exec(raw);
+  const m = SEALED_FILE.exec(raw);
   if (!m) return raw;
   if (!master()) warnOnce('master', 'signing key file is inf512-v1-sealed but FP_MASTER_KEY is not set');
   else return unsealSecret(SIG_PURPOSE, path, m[1], { strict: true });
@@ -143,6 +148,52 @@ export function writeSigningKeyPem(path: string, pem: string, save: (path: strin
     warnOnce('master', 'FP_MASTER_KEY not set; command-signing key written unencrypted');
     save(path, pem);
   }
+}
+
+/**
+ * Re-seals the signing key file under `newKey`. The Ed25519 key itself does not change, so stations
+ * keep their pinned public key. `path` must be the same string the server uses (FP_SIGNING_KEY_PATH),
+ * because it is bound into the envelope. A plaintext PEM file is sealed for the first time.
+ *
+ * Nothing is written unless the current file opens, holds a private key, and the new envelope
+ * round-trips. The previous file is kept at `backup`; the replacement is atomic.
+ */
+export function rotateSigningKeyFile(path: string, oldKey: Uint8Array | null, newKey: Uint8Array):
+  { backup: string; wasSealed: boolean } {
+  if (oldKey && Buffer.from(oldKey).equals(Buffer.from(newKey))) {
+    throw new Inf5Error('the new master key is the same as the current one');
+  }
+  const target = realpathSync(path); // replace the file a symlink points to, not the link
+  const raw = readFileSync(target, 'utf8');
+  const m = SEALED_FILE.exec(raw);
+  const info = infoOf(SIG_PURPOSE, path);
+  let pem = raw;
+  if (m) {
+    if (!oldKey) throw new Inf5Error('the signing key file is sealed: the current master key is required');
+    pem = Buffer.from(openGcm(oldKey, info, Buffer.from(m[1], 'base64'))).toString('utf8');
+  }
+  createPrivateKey(pem); // throws if this is not a private key
+
+  const env = sealGcm(newKey, info, Buffer.from(pem, 'utf8'));
+  if (Buffer.from(openGcm(newKey, info, env)).toString('utf8') !== pem) {
+    throw new Inf5Error('the new envelope did not round-trip');
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backup = `${target}.pre-rotate-${stamp}`;
+  copyFileSync(target, backup, constants.COPYFILE_EXCL);
+  chmodSync(backup, 0o600);
+
+  const tmp = `${target}.tmp-${process.pid}`;
+  const fd = openSync(tmp, 'wx', 0o600);
+  try {
+    writeFileSync(fd, `ENC[INF5:${Buffer.from(env).toString('base64')}]\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, target);
+  return { backup, wasSealed: m !== null };
 }
 
 // ---------- Volume: whole-file encryption of the local database (XTS+HMAC) ----------
