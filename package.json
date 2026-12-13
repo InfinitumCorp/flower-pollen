@@ -11,6 +11,7 @@
     "dev": "node --watch src/server.ts",
     "start": "node src/server.ts",
     "rotate-master-key": "node src/rotate-master-key.ts",
+    "rotate-volume-key": "node src/rotate-volume-key.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm test",

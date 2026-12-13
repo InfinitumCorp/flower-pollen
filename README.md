@@ -169,6 +169,9 @@ Supply both keys through the environment (a secret manager or a private env file
 If the old key may have leaked together with the key file, rotating the master key is not enough:
 the signing key itself must be replaced and stations re-pinned.
 
+The database key has its own offline command, `npm run rotate-volume-key`
+(see [encryption](SECURITY-ENCRYPTION.md#rotating-enc_volume_key)).
+
 ## OpenClaw
 
 The `flower-pollen` [OpenClaw](https://github.com/openclaw/openclaw) skill in `integrations/openclaw/flower-pollen`

@@ -21,7 +21,7 @@
  */
 import { createPrivateKey } from 'node:crypto';
 import {
-  closeSync, copyFileSync, chmodSync, constants, fsyncSync, openSync,
+  closeSync, copyFileSync, chmodSync, constants, existsSync, fsyncSync, openSync,
   readFileSync, realpathSync, renameSync, writeFileSync,
 } from 'node:fs';
 import {
@@ -191,6 +191,12 @@ export function rotateSigningKeyFile(path: string, oldKey: Uint8Array | null, ne
     throw new Inf5Error('the new envelope did not round-trip');
   }
 
+  const backup = backupAndReplace(target, `ENC[INF5:${Buffer.from(env).toString('base64')}]\n`);
+  return { backup, wasSealed: m !== null };
+}
+
+/** Keeps a 0600 copy of `target`, then replaces it atomically (fsync'd temp file + rename). */
+function backupAndReplace(target: string, data: string | Uint8Array): string {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backup = `${target}.pre-rotate-${stamp}`;
   copyFileSync(target, backup, constants.COPYFILE_EXCL);
@@ -199,13 +205,13 @@ export function rotateSigningKeyFile(path: string, oldKey: Uint8Array | null, ne
   const tmp = `${target}.tmp-${process.pid}`;
   const fd = openSync(tmp, 'wx', 0o600);
   try {
-    writeFileSync(fd, `ENC[INF5:${Buffer.from(env).toString('base64')}]\n`);
+    writeFileSync(fd, data);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
   renameSync(tmp, target);
-  return { backup, wasSealed: m !== null };
+  return backup;
 }
 
 // ---------- Volume: whole-file encryption of the local database (XTS+HMAC) ----------
@@ -250,4 +256,38 @@ export function openVolumeFile(path: string, data: Buffer): Buffer {
 export function isSealedVolume(d: Buffer): boolean {
   if (d.length < 8 || d[5] !== 2 /* ALG_XTS */) return false;
   try { parseHeader(new Uint8Array(d)); return true; } catch { return false; }
+}
+
+/**
+ * Re-seals the database file under a new ENC_VOLUME_KEY. The server must be stopped: a running one
+ * would overwrite the file with a snapshot under the old key. `path` must be the same string the server
+ * uses (FP_DB_PATH), because it is bound into the envelope.
+ *
+ * Nothing is written unless the file opens under `oldKey`, holds a SQLite image, and the new envelope
+ * round-trips. The previous file is kept at `backup`; the replacement is atomic.
+ */
+export function rotateVolumeFile(path: string, oldKey: Uint8Array, newKey: Uint8Array): { backup: string } {
+  if (Buffer.from(oldKey).equals(Buffer.from(newKey))) {
+    throw new Inf5Error('the new volume key is the same as the current one');
+  }
+  const target = realpathSync(path); // replace the file a symlink points to, not the link
+  for (const suffix of ['-wal', '.tmp']) {
+    if (existsSync(`${path}${suffix}`)) {
+      throw new Inf5Error(`${path}${suffix} exists: start and stop the server cleanly first`);
+    }
+  }
+  const data = readFileSync(target);
+  if (!isSealedVolume(data)) {
+    throw new Inf5Error('the database is not sealed: the server seals it when started with ENC_VOLUME_KEY');
+  }
+  const info = VOL_INFO(path);
+  const plain = Buffer.from(openXts(oldKey, info, new Uint8Array(data)));
+  if (!plain.subarray(0, 16).equals(Buffer.from('SQLite format 3\0'))) {
+    throw new Inf5Error('the sealed file does not hold a SQLite database');
+  }
+  const sealed = sealXts(newKey, info, new Uint8Array(plain), sizeTweak(plain.length));
+  if (!Buffer.from(openXts(newKey, info, sealed)).equals(plain)) {
+    throw new Inf5Error('the new envelope did not round-trip');
+  }
+  return { backup: backupAndReplace(target, sealed) };
 }

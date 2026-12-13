@@ -12,7 +12,7 @@ The envelope format is inf512-v1; see [third_party/inf512-v1](third_party/inf512
 ## `FP_MASTER_KEY`: command-signing key
 
 Seals the signing key file (AES-256-GCM) when the file is written. API keys are stored only as SHA-256 hashes.
-Rotate this key with `npm run rotate-master-key`. There is no rotation command for `ENC_VOLUME_KEY` yet.
+Rotate this key with `npm run rotate-master-key`.
 
 ## `ENC_VOLUME_KEY`: database
 
@@ -32,3 +32,15 @@ Limits:
 * The path in `FP_DB_PATH` is bound into the envelope. Keep it exactly the same (relative and absolute differ).
 * Run one server process per database file.
 * Migration overwrites the plaintext file but does not scrub old blocks from the disk.
+
+### Rotating `ENC_VOLUME_KEY`
+
+1. Stop the server cleanly. A running server would overwrite the file with a snapshot under the old key.
+2. With the same `FP_DB_PATH`, set `ENC_VOLUME_KEY` (current) and `ENC_VOLUME_KEY_NEW` in the environment
+   and run `npm run rotate-volume-key`.
+3. Set `ENC_VOLUME_KEY` to the new value and start the server.
+4. Remove the `.pre-rotate-*` backup. It still opens with the old key, under the original path only:
+   to roll back, rename it over the database file.
+
+The command changes nothing if the current key does not open the file, the database is not sealed yet,
+or a `-wal` or `.tmp` file is next to it.
