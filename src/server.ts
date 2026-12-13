@@ -1,4 +1,5 @@
 import { checkpointDb, closeDb, openDb, tx } from './db.ts';
+import { lockDb } from './lock.ts';
 import { buildApp } from './app.ts';
 import { createApiKey, hasAnyKey } from './auth.ts';
 import { sweep } from './domain/missions.ts';
@@ -29,6 +30,13 @@ if (DB_PATH !== ':memory:') {
   const { mkdirSync } = await import('node:fs');
   const { dirname } = await import('node:path');
   mkdirSync(dirname(DB_PATH), { recursive: true });
+}
+// Held until the process exits. A second server, or a key rotation, must not share the database.
+try {
+  lockDb(DB_PATH);
+} catch (err) {
+  console.error(`[server] ${(err as Error).message}`);
+  process.exit(1);
 }
 const db = openDb(DB_PATH);
 

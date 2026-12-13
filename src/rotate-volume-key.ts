@@ -1,9 +1,12 @@
 /**
- * Re-seals the database file under a new ENC_VOLUME_KEY. Stop the server first.
+ * Re-seals the database file under a new ENC_VOLUME_KEY. Stop the server first;
+ * the command refuses to run while a server holds the database lock.
  * Keys come from the environment only, so they never show up in the process list or shell arguments:
  *   ENC_VOLUME_KEY      the current key
  *   ENC_VOLUME_KEY_NEW  the replacement key
  */
+import { existsSync } from 'node:fs';
+import { lockDb } from './lock.ts';
 import { decodeMasterKey, rotateVolumeFile } from './secrets.ts';
 
 const path = process.env.FP_DB_PATH ?? './data/flower-pollen.db';
@@ -23,6 +26,7 @@ const newKey = readKey('ENC_VOLUME_KEY_NEW');
 const oldKey = readKey('ENC_VOLUME_KEY');
 
 try {
+  if (existsSync(path)) lockDb(path); // a missing database is refused below without leaving a lock file
   const { backup } = rotateVolumeFile(path, oldKey, newKey);
   console.log(`[rotate-volume-key] ${path} is now sealed under the new key.`);
   console.log(`[rotate-volume-key] previous file kept at ${backup}`);

@@ -30,12 +30,15 @@ Limits:
 * A crash or power loss loses the changes since the last snapshot, including ledger entries.
 * Each snapshot encrypts the whole database and blocks the server while it does.
 * The path in `FP_DB_PATH` is bound into the envelope. Keep it exactly the same (relative and absolute differ).
-* Run one server process per database file.
+* One server process per database file. The server holds an exclusive lock on `<database>.lock` (encrypted
+  or not), and a second server exits at startup. The operating system releases the lock if the process
+  dies, so a leftover `.lock` file is harmless; do not delete it while a server is running. File locks
+  are not reliable on every network file system.
 * Migration overwrites the plaintext file but does not scrub old blocks from the disk.
 
 ### Rotating `ENC_VOLUME_KEY`
 
-1. Stop the server cleanly. A running server would overwrite the file with a snapshot under the old key.
+1. Stop the server cleanly. The command refuses to run while a server holds the database lock.
 2. With the same `FP_DB_PATH`, set `ENC_VOLUME_KEY` (current) and `ENC_VOLUME_KEY_NEW` in the environment
    and run `npm run rotate-volume-key`.
 3. Set `ENC_VOLUME_KEY` to the new value and start the server.

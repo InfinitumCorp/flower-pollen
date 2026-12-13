@@ -47,7 +47,8 @@ test('rotation keeps the data, switches the key and keeps the previous file', ()
   for (const secret of [keyA, keyB]) assert.ok(!(res.stdout + res.stderr).includes(secret));
 
   const files = readdirSync(dir);
-  assert.equal(files.length, 2, 'database and backup, no temp file');
+  assert.equal(files.length, 3, 'database, backup and lock file, no temp file');
+  assert.ok(files.includes('fp.db.lock'));
   const backup = files.find((f) => f.includes('.pre-rotate-'))!;
   assert.deepEqual(readFileSync(join(dir, backup)), before);
   if (process.platform !== 'win32') {
@@ -73,7 +74,7 @@ test('a refused rotation leaves the database untouched', () => {
   ];
   for (const env of refused) assert.equal(rotate(path, env).status, 1, Object.keys(env).join());
   assert.deepEqual(readFileSync(path), before);
-  assert.deepEqual(readdirSync(dir), ['fp.db']);
+  assert.deepEqual(readdirSync(dir).sort(), ['fp.db', 'fp.db.lock']);
 
   for (const suffix of ['-wal', '.tmp']) {
     const other = sealedDb();
@@ -81,7 +82,7 @@ test('a refused rotation leaves the database untouched', () => {
     const sealed = readFileSync(other.path);
     assert.equal(rotate(other.path, { ENC_VOLUME_KEY: keyA, ENC_VOLUME_KEY_NEW: keyB }).status, 1, suffix);
     assert.deepEqual(readFileSync(other.path), sealed);
-    assert.equal(readdirSync(other.dir).length, 2);
+    assert.deepEqual(readdirSync(other.dir).sort(), ['fp.db', `fp.db${suffix}`, 'fp.db.lock'].sort());
   }
 });
 
@@ -96,5 +97,5 @@ test('a plaintext or missing database is refused', () => {
   const res = rotate(path, env);
   assert.equal(res.status, 1);
   assert.match(res.stderr, /not sealed/);
-  assert.deepEqual(readdirSync(dir), ['fp.db']);
+  assert.deepEqual(readdirSync(dir).sort(), ['fp.db', 'fp.db.lock']);
 });
