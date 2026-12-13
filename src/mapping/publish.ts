@@ -33,6 +33,22 @@ async function postJson(url: string, token: string | undefined, body: unknown): 
   return { url, status: res.status, body: parsed };
 }
 
+/** One JSON POST. No URL means the caller stores the document and does not call out. */
+export async function postDocument(
+  url: string | undefined,
+  token: string | undefined,
+  body: unknown,
+): Promise<{ delivery: 'stored' | 'posted' | 'failed'; status: number | null }> {
+  if (!url) return { delivery: 'stored', status: null };
+  try {
+    const result = await postJson(url, token, body);
+    const ok = result.status >= 200 && result.status < 300;
+    return { delivery: ok ? 'posted' : 'failed', status: result.status };
+  } catch {
+    return { delivery: 'failed', status: 0 };
+  }
+}
+
 export async function publishBundle(
   target: PublishTarget,
   bundle: { reports: unknown[]; argusObservations: unknown[]; mapLayer: unknown },

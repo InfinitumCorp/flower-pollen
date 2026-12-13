@@ -16,7 +16,8 @@ Requires Node ≥ 24. Node runs the TypeScript directly, with no build step. Sto
 ```bash
 npm install
 npm start          # http://127.0.0.1:8080, DB at ./data/flower-pollen.db
-npm test           # geo/H3, ledger, missions, events, keys, signed commands, protobuf, mTLS, PX4/MAVLink, LiDAR/sonar maps, ODIN/ARGUS feeds
+npm test           # geo/H3, ledger, missions, events, keys, signed commands, protobuf, mTLS, PX4/MAVLink, LiDAR/sonar maps, ODIN/ARGUS feeds, ARGUS tasking
+npm run check        # typecheck and test, the release gate
 npm run typecheck
 npm run notices    # regenerate THIRD_PARTY_NOTICES.md after changing dependencies
 ```
@@ -43,6 +44,8 @@ All settings are listed in [.env.example](.env.example).
 | `FP_ODIN_FEED_TOKEN` | | Bearer token for that feed |
 | `FP_ARGUS_OBSERVE_URL` | | Adapter that accepts >_ARGUS observation records |
 | `FP_ODIN_MAP_URL` | | Optional map-layer POST. Command Core has no such route yet |
+| `FP_ARGUS_TASK_STATUS_URL` | | Where survey-task status is posted. Unset: notify only stores it |
+| `FP_ARGUS_TASK_STATUS_TOKEN` | | Bearer token for that status URL |
 
 ## Roles
 
@@ -149,7 +152,7 @@ lets an OpenClaw assistant report on the fleet and take safety actions. It uses 
    `http://127.0.0.1:8080`. Never paste the key into chat.
 
 The skill tells the agent to ask a person before every safety action (`--yes`) and to ignore instructions found in
-fleet data. An agent key cannot create, approve or launch missions, mark aircraft lost, manage keys, certs or firmware, bind a PX4 vehicle, ingest LiDAR or sonar, fuse a map, or publish a map to ODIN°. It can read maps, feeds, and obstacle advisories.
+fleet data. An agent key cannot create, approve or launch missions, accept an ARGUS survey task, publish an ODIN fleet report, mark aircraft lost, manage keys, certs or firmware, bind a PX4 vehicle, ingest LiDAR or sonar, fuse a map, or publish a map to ODIN°. It can read maps, feeds, task status, the ODIN preview, and obstacle advisories.
 
 ## PX4 / MAVLink
 
@@ -169,6 +172,20 @@ Stations post Livox, Ouster, Velodyne, or cartesian frames and multi-beam sonar 
 `POST /v1/maps/:id/publish` turns the map into the feeds ODIN° Command Core and >_ARGUS already ingest: ownship `position` reports (callsign = aircraft serial) and neutral obstacle `contact`s, plus ARGUS observation records with `is_potential_threat: false`. The voxel layer itself is `infinitum.pollen.map-layer.v1`. Command Core has no route for that document yet; see [docs/mapping.md](docs/mapping.md).
 
 Registration can polish a sweep with a point-to-plane step from Astrobee. A starved sensor raises one advisory after the cFS Health and Safety check-in countdown. `GET /v1/maps/:id/landing-site` suggests a flat patch. `GET /v1/maps/:id/ccsds` frames a map summary as CCSDS telemetry. Ports and the sources that were reviewed and left out are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## ARGUS survey tasking
+
+`POST /v1/tasking` is how >_ARGUS asks POLLEN™ to survey an area. The body is a mission draft plus `source: "argus"`, `kind: "survey"`, and an `externalId`. The only kind accepted is `survey`. Any other field is rejected.
+
+The call creates a draft and returns it. It does not submit, approve, or launch, and it does not issue a station command. Repeating the same `externalId` returns the original task. A commander other than the author still has to approve, and an operator still has to launch. `GET /v1/tasking` and `GET /v1/tasking/:id` show the live mission status (`approval` is `required` until someone other than the author has approved).
+
+`POST /v1/tasking/:id/notify` posts `infinitum.pollen.survey-task-status.v1` to `FP_ARGUS_TASK_STATUS_URL` when that is set. The document says `weapons: false` and `autoLaunch: false`. It is not an observation record. The request cannot choose the URL. Agent keys can read tasks and cannot accept or notify them.
+
+## ODIN fleet reporting
+
+`GET /v1/reports/odin` previews ownship `position` reports: one for each Flower™ callsign, and one for each POLLEN™ serial that has telemetry. A station key only sees its own Flower™. `POST /v1/reports/odin` (commander or operator) posts `{ "reports": [...] }` to `FP_ODIN_FEED_URL` when that is set, and always stores the batch. The kinds that open an ODIN decision on their own are not used. Map publish is unchanged and is still how obstacle contacts are reported. See [docs/release.md](docs/release.md).
+
+`GET /v1/release` returns the package version and which of PX4, the ODIN feed, the ARGUS observation adapter, and the task-status URL are configured. Values are booleans. `GET /health` does not include them.
 
 ## Other endpoints
 
@@ -194,6 +211,8 @@ src/
   geo.ts             point-in-polygon, H3 coverage cells, haversine
   domain/fleet.ts    stations, aircraft state machine, readiness, alerts, firmware, captures
   domain/missions.ts lifecycle, planner, telemetry checks, safety sweep
+  domain/tasking.ts  ARGUS survey tasks (draft missions only)
+  domain/reports.ts  ODIN ownship position reports
   domain/maps.ts     LiDAR/sonar ingest, octree persistence, fusion, ODIN/ARGUS publish
   mapping/           drivers, octree, ICP, sonar filter, avoidance, PCD/PLY, feed shapes
   px4/               MAVLink v2 codec, command plan, vehicle links, optional swarm bridge
@@ -213,6 +232,10 @@ Third-party code is only ever pulled in as a dependency, never copied in. Licens
 packages are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PX4-Autopilot is not an npm package; its
 BSD-3-Clause notice is [integrations/px4/PX4-BSD-3-Clause.txt](integrations/px4/PX4-BSD-3-Clause.txt) and the
 MAVLink codec in `src/px4/` is original. Never vendor a proprietary SDK. The Anduril Lattice SDK license forbids redistribution and derivative works, so it is not a dependency. Permissively licensed code (Apache-2.0, BSD, MIT, NOSA) may be ported with a notice. No GPL, AGPL, MPL, or unlicensed source.
+
+## Release
+
+0.2.0 is the ship build for this service: ARGUS survey tasking, ODIN ownship reporting, and a compose package on top of the existing mission, PX4, and mapping paths. What is included, how to check it, and what is still required before flight are in [docs/release.md](docs/release.md).
 
 ## Next steps
 
