@@ -543,6 +543,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const b = z.object({ aircraftId: uuid, stationId: uuid, missionId: uuid.optional(), uri: z.string().url().max(2048),
       sha256: sha, bytes: z.number().int().min(0) }).parse(req.body);
     requireStationScope(p, b.stationId);
+    requireStationScope(p, fleet.getAircraftRow(db, b.aircraftId).station_id);
     reply.status(201);
     return fleet.recordCapture(db, actorOf(p), b);
   });

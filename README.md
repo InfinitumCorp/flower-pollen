@@ -108,7 +108,7 @@ draft ──submit──▶ pending_approval ──approve (different commander)
    (`Content-Type: application/x-protobuf`, `infinitum.pollen.v1.TelemetryBatch` in [proto/pollen/v1/telemetry.proto](proto/pollen/v1/telemetry.proto)).
    The first point moves an aircraft from `launching` to `airborne`.
 5. `POST /v1/missions/:id/cells/:cellId/covered` when a cell is mapped.
-6. `POST /v1/aircraft/:id/dock` on recovery, then `POST /v1/captures` for each offloaded data manifest (Cumulus://Cloud™ URI + sha256).
+6. `POST /v1/aircraft/:id/dock` on recovery, then `POST /v1/captures` for each offloaded data manifest (Cumulus://Cloud™ URI + sha256). A station can only file captures for its own aircraft, and a `missionId` must name a mission that aircraft was launched on.
 
 ## Signed commands
 
