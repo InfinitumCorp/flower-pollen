@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type DB, type Row, all, one, run, now, tx } from '../db.ts';
 import { record } from '../ledger.ts';
-import { issueCommand } from '../commands.ts';
+import { COMMAND_TTL_S, issueCommand, type CommandBody } from '../commands.ts';
 import { type Principal, actorOf, originalKeyId, requireStationScope } from '../auth.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import { type LonLat, type Ring, coverageCells, normalizeRing, pointInRing } from '../geo.ts';
@@ -414,6 +414,41 @@ export function ingestTelemetry(db: DB, p: Principal, points: TelemetryPoint[]) 
 
 // ---------- Periodic safety sweep ----------
 
+/** Commands older than this are history, so a restart or upgrade does not replay alerts for them. */
+const UNACKED_LOOKBACK_MS = 3_600_000;
+
+/**
+ * A return, recall or abort that expired with no station ack and no PX4 send, while an aircraft it
+ * names is still flying that mission. Alerts once per command, even after acknowledgement.
+ */
+function alertUnackedHomeCommands(db: DB, at: number) {
+  const rows = all(db, `SELECT c.body FROM station_commands c
+                        WHERE c.kind IN ('return','recall','abort') AND c.acked_at IS NULL AND c.created_at > ?
+                          AND NOT EXISTS (SELECT 1 FROM px4_dispatches d WHERE d.command_id = c.id AND d.status = 'sent')
+                        ORDER BY c.created_at`, new Date(at - UNACKED_LOOKBACK_MS).toISOString());
+  for (const row of rows) {
+    const body = JSON.parse(row.body) as CommandBody;
+    if (Date.parse(body.expiresAt) >= at) continue;
+    const flying = body.aircraftIds.some((id) => {
+      const a = one(db, 'SELECT state, mission_id FROM aircraft WHERE id = ?', id);
+      return !!a && FLIGHT_STATES.includes(a.state) && a.mission_id === body.missionId;
+    });
+    if (!flying) continue;
+    // Matches the detail prefix of command_rejected too: a refusal already reported is not repeated.
+    const prefix = `${body.kind} command ${body.counter}:`;
+    if (one(db, `SELECT 1 FROM alerts WHERE kind IN ('command_rejected','command_unacked') AND station_id = ?
+                 AND substr(detail, 1, ?) = ?`, body.stationId, prefix.length, prefix)) continue;
+    raiseAlert(db, {
+      kind: 'command_unacked',
+      severity: 'critical',
+      stationId: body.stationId,
+      missionId: body.missionId,
+      aircraftId: body.aircraftIds.length === 1 ? body.aircraftIds[0] : null,
+      detail: `${prefix} expired without an answer from the station; the aircraft may still be flying its previous task`,
+    });
+  }
+}
+
 /** Enforces mission duration limits and flags stale stations and silent aircraft. */
 export function sweep(db: DB, at = Date.now()) {
   return tx(db, () => {
@@ -435,6 +470,15 @@ export function sweep(db: DB, at = Date.now()) {
         alertOnce(db, 'telemetry_stale', 'critical', a.id, a.mission_id, `no telemetry from ${a.serial}; confirm status or mark lost`);
       }
     }
+    // No telemetry ever arrived after the launch order outlived its command: nobody knows where it is.
+    for (const a of all(db, `SELECT a.id, a.serial, a.mission_id, m.started_at FROM aircraft a
+                             JOIN missions m ON m.id = a.mission_id WHERE a.state = 'launching'`)) {
+      if (at - Date.parse(a.started_at) > COMMAND_TTL_S * 1000) {
+        alertOnce(db, 'launch_stalled', 'critical', a.id, a.mission_id,
+          `${a.serial} was ordered to launch but never reported flying; check the aircraft and station`);
+      }
+    }
+    alertUnackedHomeCommands(db, at);
     return { recalled, stationsOffline: staleStations.map((s) => s.id) };
   });
 }

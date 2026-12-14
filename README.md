@@ -96,7 +96,10 @@ draft ──submit──▶ pending_approval ──approve (different commander)
 * **Telemetry checks:** entering a no-go zone raises a critical alert and sends the aircraft home. Battery below 25 % sends it home.
   Altitude out of limits or leaving the area raises a warning. Alerts are de-duplicated until acknowledged.
 * **Safety sweep:** recalls missions past `maxDurationS`, marks silent stations offline and flags aircraft with
-  stale telemetry. It never declares an aircraft lost on its own; a human does that.
+  stale telemetry. It never declares an aircraft lost on its own; a human does that. It also raises critical
+  `launch_stalled` when an aircraft is still `launching` 5 minutes after the launch order, and `command_unacked` (once per
+  command) when a `return`, `recall` or `abort` expires with no station ack and no PX4 send while the aircraft is still flying.
+  Commands older than an hour are not reported.
 
 ## Station loop (Flower™ integration)
 
