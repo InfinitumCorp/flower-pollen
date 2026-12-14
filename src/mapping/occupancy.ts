@@ -90,6 +90,8 @@ export class OccupancyOctree {
   readonly resolution: number;
   /** `level:ix,iy,iz` → log-odds. Level 0 is the leaf. */
   private readonly cells = new Map<string, number>();
+  /** Leaf keys whose value differs from what `load` brought in. */
+  private readonly dirty = new Set<string>();
 
   constructor(resolution: number) {
     if (!(resolution > 0)) throw new RangeError('resolution must be positive');
@@ -134,7 +136,10 @@ export class OccupancyOctree {
   }
 
   private bumpLeaf(ix: number, iy: number, iz: number, delta: number) {
-    const next = clamp((this.get(ix, iy, iz) ?? 0) + delta);
+    const prev = this.get(ix, iy, iz);
+    const next = clamp((prev ?? 0) + delta);
+    // A leaf already at a clamp does not change, so it is not marked for saving.
+    if (next !== prev) this.dirty.add(this.key(0, ix, iy, iz));
     this.write(0, ix, iy, iz, next);
     if (next >= OCCUPIED_LOG_ODDS) {
       let px = ix;
@@ -187,6 +192,14 @@ export class OccupancyOctree {
     return out;
   }
 
+  /** Leaves added or altered since loading: the only rows a save has to write. */
+  changedLeaves(): Voxel[] {
+    return [...this.dirty].map((key) => {
+      const [ix, iy, iz] = key.slice(2).split(',').map(Number);
+      return { ix, iy, iz, logOdds: this.cells.get(key)! };
+    });
+  }
+
   occupiedLeaves(): Voxel[] {
     return this.leaves().filter((v) => v.logOdds >= OCCUPIED_LOG_ODDS);
   }
@@ -202,6 +215,11 @@ export class OccupancyOctree {
   }
 
   load(voxels: Voxel[]) {
-    for (const v of voxels) this.mergeVoxel(v.ix, v.iy, v.iz, v.logOdds);
+    for (const v of voxels) {
+      const key = this.key(0, v.ix, v.iy, v.iz);
+      const pending = this.dirty.has(key);
+      this.mergeVoxel(v.ix, v.iy, v.iz, v.logOdds);
+      if (!pending) this.dirty.delete(key);
+    }
   }
 }

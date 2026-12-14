@@ -92,7 +92,7 @@ function saveTree(db: DB, id: string, tree: OccupancyOctree) {
     `INSERT INTO occupancy_voxels (map_id, ix, iy, iz, log_odds) VALUES (?,?,?,?,?)
      ON CONFLICT(map_id, ix, iy, iz) DO UPDATE SET log_odds = excluded.log_odds`,
   );
-  for (const v of tree.leaves()) ins.run(id, v.ix, v.iy, v.iz, v.logOdds);
+  for (const v of tree.changedLeaves()) ins.run(id, v.ix, v.iy, v.iz, v.logOdds);
 }
 
 function rememberSource(db: DB, row: Row, source: string) {
