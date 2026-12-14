@@ -21,6 +21,8 @@ Only a station command that `verifyCommand()` accepts (signature, key id, statio
 
 Waypoints outside the approved area or inside a no-go zone reject the task. More than 200 waypoints rejects it rather than truncating. A command is attempted once. A missing ack is recorded as `px4.command_rejected` and is not retried, so a lost answer cannot double-arm.
 
+The mission and aircraft are checked again before arm, takeoff, upload and mission start. If an abort, recall, return or lost report arrived while the bridge was waiting on the vehicle, the remaining steps are dropped, recorded as `px4.command_rejected` and raised as a `command_rejected` alert. A step already sent cannot be taken back; the queued `return`, `recall` or `abort` is what acts on it.
+
 Positions from a linked vehicle go through `ingestTelemetry`. No-go entry and battery under 25% still send the aircraft home and issue `return`, which is what produces RTL. Bench GPS does not mark an aircraft airborne: that happens after the launch command was sent and the relative altitude is at least 1 m.
 
 There is no HTTP route that accepts raw MAVLink or an arbitrary command id. `POST /v1/px4/command` is not a route. Agent keys can read `/v1/px4` and cannot create or delete links.

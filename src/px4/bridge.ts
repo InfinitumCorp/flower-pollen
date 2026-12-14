@@ -163,9 +163,24 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
     }
   };
 
-  const execute = async (sock: dgram.Socket, vehicle: Vehicle, actions: Px4Action[]) => {
+  /**
+   * The plan was made before the first send, and every step waits on the vehicle. An abort, recall,
+   * return or lost report may have landed meanwhile; nothing that advances the flight may follow it.
+   */
+  const assertStillWanted = (body: CommandBody, aircraftId: string, step: Px4Action['op']) => {
+    const mission = one(db, 'SELECT status FROM missions WHERE id = ?', body.missionId);
+    const aircraft = one(db, 'SELECT state, mission_id FROM aircraft WHERE id = ?', aircraftId);
+    let why: string | null = null;
+    if (mission?.status !== 'active') why = `mission is ${mission?.status ?? 'missing'}`;
+    else if (aircraft?.mission_id !== body.missionId) why = 'aircraft left the mission';
+    else if (aircraft?.state !== 'launching' && aircraft?.state !== 'airborne') why = `aircraft is ${aircraft?.state}`;
+    if (why) throw new Error(`stopped before ${step}: ${why}`);
+  };
+
+  const execute = async (sock: dgram.Socket, vehicle: Vehicle, body: CommandBody, aircraftId: string, actions: Px4Action[]) => {
     for (const action of actions) {
       if (stopped) throw new Error('bridge closed');
+      if (action.op !== 'rtl' && action.op !== 'land') assertStillWanted(body, aircraftId, action.op);
       if (action.op === 'set_home') {
         await runCommand(sock, vehicle, CMD.DO_SET_HOME, [0, 0, 0, 0, action.lat, action.lon, action.altM]);
       } else if (action.op === 'arm') {
@@ -392,7 +407,7 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
                 finish(command, aircraftId, 'rejected', 'link socket is down', true);
                 return;
               }
-              await execute(sock, vehicle, outcome.actions);
+              await execute(sock, vehicle, command.body, aircraftId, outcome.actions);
               finish(command, aircraftId, 'sent', outcome.actions.map((a) => a.op).join(','));
             } catch (err) {
               finish(command, aircraftId, 'rejected', (err as Error).message, true);
