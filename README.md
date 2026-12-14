@@ -84,7 +84,8 @@ draft ──submit──▶ pending_approval ──approve (different commander)
                        aborted ◀──abort (any time before completion)──        recalling ──all docked/lost──▶ complete
 ```
 
-* **Two-person rule:** the author can never approve their own mission.
+* **Two-person rule:** the author can never approve their own mission, also not after rotating their key.
+  It tells keys apart, not people: whoever holds two separate commander keys can pass it, so issue one per person.
 * **Planning:** the area polygon is split into [H3](https://h3geo.org) hexagons. The resolution is chosen so a
   hexagon at the mission's location is closest to `cellSizeM` across. Hexagons whose centres fall in a no-go zone are dropped,
   and each cell carries its H3 index (`h3`) so other systems can join on it.

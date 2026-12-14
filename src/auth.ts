@@ -51,6 +51,18 @@ export function rotateApiKey(db: DB, actor: string, id: string) {
   });
 }
 
+/**
+ * The id a key had before any rotation, read from the ledger's `api_key.rotated` entries. Rotation
+ * issues a new id, so compare these (not key ids) to tell whether two keys are the same holder.
+ */
+export function originalKeyId(db: DB, id: string): string {
+  const previous = db.prepare(`SELECT json_extract(payload, '$.from') AS id FROM ledger
+                               WHERE type = 'api_key.rotated' AND json_extract(payload, '$.to') = ?`);
+  let current = id;
+  for (let r = previous.get(current); r; r = previous.get(current)) current = r.id as string;
+  return current;
+}
+
 export const listApiKeys = (db: DB) =>
   all(db, 'SELECT id, name, role, station_id, created_at, revoked_at FROM api_keys ORDER BY created_at').map((r) => ({
     id: r.id, name: r.name, role: r.role, stationId: r.station_id, createdAt: r.created_at, revokedAt: r.revoked_at,

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type DB, type Row, all, one, run, now, tx } from '../db.ts';
 import { record } from '../ledger.ts';
 import { issueCommand } from '../commands.ts';
-import { type Principal, actorOf, requireStationScope } from '../auth.ts';
+import { type Principal, actorOf, originalKeyId, requireStationScope } from '../auth.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import { type LonLat, type Ring, coverageCells, normalizeRing, pointInRing } from '../geo.ts';
 import {
@@ -129,7 +129,7 @@ export function approveMission(db: DB, p: Principal, id: string) {
   return tx(db, () => {
     const r = getMissionRow(db, id);
     expectStatus(r, 'pending_approval');
-    if (r.created_by === p.id) throw forbidden('mission must be approved by someone other than its author');
+    if (originalKeyId(db, r.created_by) === originalKeyId(db, p.id)) throw forbidden('mission must be approved by someone other than its author');
     run(db, 'UPDATE missions SET approved_by = ?, approved_at = ? WHERE id = ?', p.id, now(), id);
     setStatus(db, actorOf(p), r, 'approved', { approvedBy: p.id });
     return getMission(db, id);
