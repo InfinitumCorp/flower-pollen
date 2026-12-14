@@ -18,7 +18,7 @@ import {
   type Llh, type Pose, type Vec3,
 } from '../mapping/geom.ts';
 import { decodeLidar, type LidarFrame, type Point3 } from '../mapping/lidar.ts';
-import { OccupancyOctree, probability, rayCells } from '../mapping/occupancy.ts';
+import { OCCUPIED_LOG_ODDS, OccupancyOctree, probability, rayCells } from '../mapping/occupancy.ts';
 import { applyRigid, icp, type Rigid } from '../mapping/icp.ts';
 import { filterRig, type SonarBeam, type SonarReturn } from '../mapping/sonar.ts';
 import { advise, type AvoidanceAdvisory, type BeamRange } from '../mapping/avoidance.ts';
@@ -80,12 +80,18 @@ function scopeMap(p: Principal, row: Row) {
   }
 }
 
-function loadTree(db: DB, id: string, resolution: number): OccupancyOctree {
+function treeOf(resolution: number, rows: Row[]): OccupancyOctree {
   const tree = new OccupancyOctree(resolution);
-  const rows = all(db, 'SELECT ix, iy, iz, log_odds FROM occupancy_voxels WHERE map_id = ?', id);
   tree.load(rows.map((r) => ({ ix: r.ix, iy: r.iy, iz: r.iz, logOdds: r.log_odds })));
   return tree;
 }
+
+const loadTree = (db: DB, id: string, resolution: number) =>
+  treeOf(resolution, all(db, 'SELECT ix, iy, iz, log_odds FROM occupancy_voxels WHERE map_id = ?', id));
+
+/** Occupied leaves only, for readers that never look at free or unknown space. */
+const loadOccupied = (db: DB, id: string, resolution: number) =>
+  treeOf(resolution, all(db, 'SELECT ix, iy, iz, log_odds FROM occupancy_voxels WHERE map_id = ? AND log_odds >= ?', id, OCCUPIED_LOG_ODDS));
 
 function saveTree(db: DB, id: string, tree: OccupancyOctree) {
   const ins = db.prepare(
@@ -172,9 +178,14 @@ export const listMaps = (db: DB, stationId?: string | null) =>
 
 export function queryMap(db: DB, id: string, p: Vec3) {
   const r = mapRow(db, id);
-  const tree = loadTree(db, id, r.resolution_m);
+  const [ix, iy, iz] = new OccupancyOctree(r.resolution_m).indexAt(p);
+  // The answer depends only on the 2x2x2 block under the point's level 1 cell.
+  const [bx, by, bz] = [ix, iy, iz].map((i) => Math.floor(i / 2) * 2);
+  const tree = treeOf(r.resolution_m, all(db,
+    `SELECT ix, iy, iz, log_odds FROM occupancy_voxels
+     WHERE map_id = ? AND ix IN (?, ?) AND iy IN (?, ?) AND iz IN (?, ?)`,
+    id, bx, bx + 1, by, by + 1, bz, bz + 1));
   const at = tree.stateAt(p);
-  const [ix, iy, iz] = tree.indexAt(p);
   return { ...at, probability: at.logOdds === null ? null : probability(at.logOdds), index: { ix, iy, iz }, level1: tree.stateAtLevel(Math.floor(ix / 2), Math.floor(iy / 2), Math.floor(iz / 2), 1) };
 }
 
@@ -189,7 +200,7 @@ export function listVoxels(db: DB, id: string, limit: number) {
 
 export function exportMap(db: DB, id: string, format: 'pcd' | 'ply'): { filename: string; body: string } {
   const r = mapRow(db, id);
-  const tree = loadTree(db, id, r.resolution_m);
+  const tree = loadOccupied(db, id, r.resolution_m);
   const points: ExportPoint[] = tree.occupiedLeaves().map((v) => {
     const c = tree.center(v.ix, v.iy, v.iz);
     return { ...c, intensity: probability(v.logOdds) };
@@ -411,7 +422,7 @@ export function fuseMaps(db: DB, p: Principal, destId: string, sourceId: string)
 
 function bundleFor(db: DB, id: string): FeedBundle {
   const map = mapRow(db, id);
-  const tree = loadTree(db, id, map.resolution_m);
+  const tree = loadOccupied(db, id, map.resolution_m);
   const voxels = tree.occupiedLeaves().map((v) => ({ ...v, center: tree.center(v.ix, v.iy, v.iz) }));
   const clusters = clusterOccupied(voxels, Math.max(CLUSTER_M, map.resolution_m));
   const scans = all(db, 'SELECT aircraft_id, pose_json, updated_at FROM map_scans WHERE map_id = ?', id);
@@ -432,7 +443,7 @@ function bundleFor(db: DB, id: string): FeedBundle {
 
 export function landingSite(db: DB, id: string, near: { x: number; y: number; z: number } | null): LandingAdvisory {
   const map = mapRow(db, id);
-  const tree = loadTree(db, id, map.resolution_m);
+  const tree = loadOccupied(db, id, map.resolution_m);
   const points = tree.occupiedLeaves().map((v) => tree.center(v.ix, v.iy, v.iz));
   return selectLandingSite(points, near);
 }
