@@ -19,6 +19,8 @@ Only a station command that `verifyCommand()` accepts (signature, key id, statio
 | `return`, `recall` | `returning` | RTL |
 | `abort` | `returning` | land |
 
+Aborting a `recalling` mission sends `abort` to every aircraft still returning, so it lands them instead of letting the RTL finish. Aborting an `active` mission leaves an aircraft that is already returning on its own on RTL.
+
 Waypoints outside the approved area or inside a no-go zone reject the task. More than 200 waypoints rejects it rather than truncating. A command is attempted once. A missing ack is recorded as `px4.command_rejected` and is not retried, so a lost answer cannot double-arm.
 
 The mission and aircraft are checked again before arm, takeoff, upload and mission start. If an abort, recall, return or lost report arrived while the bridge was waiting on the vehicle, the remaining steps are dropped, recorded as `px4.command_rejected` and raised as a `command_rejected` alert. A step already sent cannot be taken back; the queued `return`, `recall` or `abort` is what acts on it.

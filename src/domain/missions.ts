@@ -195,21 +195,24 @@ export function abortMission(db: DB, p: Principal, id: string, reason: string) {
     expectStatus(r, 'draft', 'pending_approval', 'approved', 'active', 'recalling');
     const actor = actorOf(p);
     setStatus(db, actor, r, 'aborted', { reason });
-    sendHome(db, actor, id, 'abort', reason);
+    // Aborting a recall must reach the aircraft the recall turned around, or nothing would stop them.
+    sendHome(db, actor, id, 'abort', reason, r.status === 'recalling');
     finalizeIfDone(db, id);
     return getMission(db, id);
   });
 }
 
-function sendHome(db: DB, actor: string, missionId: string, kind: 'recall' | 'abort', reason: string) {
-  const flying = all(db, `SELECT id, state FROM aircraft WHERE mission_id = ? AND state IN ('launching','airborne')`, missionId);
-  for (const a of flying) {
+function sendHome(db: DB, actor: string, missionId: string, kind: 'recall' | 'abort', reason: string, includeReturning = false) {
+  const flying = all(db, `SELECT id, state FROM aircraft WHERE mission_id = ? AND state IN ('launching','airborne','returning')`, missionId);
+  const turning = flying.filter((a) => a.state !== 'returning');
+  for (const a of turning) {
     run(db, `UPDATE aircraft SET state = 'returning' WHERE id = ?`, a.id);
     record(db, actor, 'aircraft.state', { id: a.id, from: a.state, to: 'returning', reason: `mission ${kind}` });
   }
-  if (flying.length) {
+  const ordered = includeReturning ? flying : turning;
+  if (ordered.length) {
     issueCommand(db, getMissionRow(db, missionId).station_id, kind,
-      { missionId, aircraftIds: flying.map((a) => a.id), params: { reason } });
+      { missionId, aircraftIds: ordered.map((a) => a.id), params: { reason } });
   }
   run(db, `UPDATE mission_cells SET status = 'unassigned', aircraft_id = NULL WHERE mission_id = ? AND status = 'assigned'`, missionId);
 }

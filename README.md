@@ -84,6 +84,9 @@ draft ──submit──▶ pending_approval ──approve (different commander)
                        aborted ◀──abort (any time before completion)──        recalling ──all docked/lost──▶ complete
 ```
 
+* **Recall and abort:** a recall sends aircraft home. An abort that follows a recall is sent to every aircraft still
+  returning, and a linked PX4 vehicle lands where it is. Aborting an `active` mission leaves aircraft that are already
+  returning on their own (low battery, operator) on their way home.
 * **Two-person rule:** the author can never approve their own mission, also not after rotating their key.
   It tells keys apart, not people: whoever holds two separate commander keys can pass it, so issue one per person.
 * **Planning:** the area polygon is split into [H3](https://h3geo.org) hexagons. The resolution is chosen so a
