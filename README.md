@@ -105,6 +105,8 @@ draft ──submit──▶ pending_approval ──approve (different commander)
 3. `GET /v1/stations/:id/commands?after=<last counter>` returns **signed commands** (below). Verify each one, execute it, then
    `POST /v1/stations/:id/commands/:commandId/ack` with `executed` or `rejected`. `GET /v1/stations/:id/orders` gives the same state as a
    plain snapshot, useful for display and debugging, but stations must act only on verified commands.
+   A `rejected` ack raises a `command_rejected` alert (critical for `return`, `recall` and `abort`), as does a command
+   that a linked PX4 vehicle refuses or does not answer.
 4. `POST /v1/telemetry` takes batched positions (up to 5000 points) as JSON, or as protobuf
    (`Content-Type: application/x-protobuf`, `infinitum.pollen.v1.TelemetryBatch` in [proto/pollen/v1/telemetry.proto](proto/pollen/v1/telemetry.proto)).
    The first point moves an aircraft from `launching` to `airborne`.

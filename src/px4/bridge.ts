@@ -12,7 +12,7 @@
 import dgram from 'node:dgram';
 import { type DB, all, one, run, now, tx } from '../db.ts';
 import { record } from '../ledger.ts';
-import { type CommandBody, type SignedCommand, verifyCommand, signerFor } from '../commands.ts';
+import { alertCommandRejected, type CommandBody, type SignedCommand, verifyCommand, signerFor } from '../commands.ts';
 import type { Principal } from '../auth.ts';
 import { ingestTelemetry } from '../domain/missions.ts';
 import { listPx4Links, type Px4Link } from './links.ts';
@@ -389,13 +389,13 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
               }
               const sock = socketFor(vehicle);
               if (!sock) {
-                finish(command, aircraftId, 'rejected', 'link socket is down');
+                finish(command, aircraftId, 'rejected', 'link socket is down', true);
                 return;
               }
               await execute(sock, vehicle, outcome.actions);
               finish(command, aircraftId, 'sent', outcome.actions.map((a) => a.op).join(','));
             } catch (err) {
-              finish(command, aircraftId, 'rejected', (err as Error).message);
+              finish(command, aircraftId, 'rejected', (err as Error).message, true);
             } finally {
               inFlight.delete(key);
             }
@@ -449,7 +449,8 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
     return planPx4Actions(input);
   };
 
-  const finish = (command: SignedCommand, aircraftId: string, status: 'sent' | 'rejected', detail: string) => {
+  /** `alert`: a command that should have flown did not. Planner skips (expired, superseded) stay quiet. */
+  const finish = (command: SignedCommand, aircraftId: string, status: 'sent' | 'rejected', detail: string, alert = false) => {
     if (one(db, 'SELECT 1 FROM px4_dispatches WHERE command_id = ? AND aircraft_id = ?', command.body.id, aircraftId)) return;
     const aircraft = one(db, 'SELECT station_id FROM aircraft WHERE id = ?', aircraftId);
     tx(db, () => {
@@ -463,6 +464,7 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
         kind: command.body.kind,
         detail,
       });
+      if (alert) alertCommandRejected(db, command.body, `PX4 did not carry it out: ${detail}`, aircraftId);
     });
   };
 

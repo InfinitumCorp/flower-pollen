@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-import { one, openDb, tx } from '../src/db.ts';
+import { all, one, openDb, tx } from '../src/db.ts';
 import { buildApp } from '../src/app.ts';
 import { createApiKey } from '../src/auth.ts';
 import { loadOrCreateSigner } from '../src/commands.ts';
@@ -106,6 +106,9 @@ test('a reply left over from an earlier exchange cannot approve a later command 
     assert.equal(noArm.commands.includes(CMD.NAV_TAKEOFF), false, 'a refused arm must not be followed by takeoff');
     assert.equal(dispatch(ids[1], 'launch')!.status, 'sent');
     assert.equal(dispatch(ids[1], 'task')!.status, 'rejected');
+    // Both refusals by the vehicle reach the operators, not only the ledger.
+    const alerted = all(db, `SELECT aircraft_id FROM alerts WHERE kind = 'command_rejected' ORDER BY id`).map((r) => r.aircraft_id);
+    assert.deepEqual(alerted, [ids[0], ids[1]]);
     assert.equal(noUpload.commands.includes(CMD.DO_SET_MODE), false, 'a refused upload must not start a mission');
   } finally {
     await bridge.close();
