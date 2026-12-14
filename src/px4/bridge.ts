@@ -12,7 +12,7 @@
 import dgram from 'node:dgram';
 import { type DB, all, one, run, now, tx } from '../db.ts';
 import { record } from '../ledger.ts';
-import { type CommandBody, type SignedCommand, verifyCommand, signerFor } from '../commands.ts';
+import { alertCommandRejected, type CommandBody, type SignedCommand, verifyCommand, signerFor } from '../commands.ts';
 import type { Principal } from '../auth.ts';
 import { ingestTelemetry } from '../domain/missions.ts';
 import { listPx4Links, type Px4Link } from './links.ts';
@@ -153,6 +153,9 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
   const runCommand = async (sock: dgram.Socket, vehicle: Vehicle, command: number, params: readonly number[]) => {
     const target = targetOf(vehicle);
     if (target < 1) throw new Error('vehicle system id unknown');
+    // MAVLink replies carry no request id. One that is already buffered answers an earlier send
+    // (typically a late ACK after a timeout) and must not be taken as the answer to this one.
+    vehicle.ackInbox = vehicle.ackInbox.filter((a) => a.command !== command);
     send(sock, vehicle, MSG.COMMAND_LONG, commandLongPayload(command, target, AUTOPILOT_COMPONENT_ID, params));
     const result = await waitAck(vehicle, command);
     if (result !== MAV_RESULT_ACCEPTED && result !== MAV_RESULT_IN_PROGRESS) {
@@ -160,9 +163,24 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
     }
   };
 
-  const execute = async (sock: dgram.Socket, vehicle: Vehicle, actions: Px4Action[]) => {
+  /**
+   * The plan was made before the first send, and every step waits on the vehicle. An abort, recall,
+   * return or lost report may have landed meanwhile; nothing that advances the flight may follow it.
+   */
+  const assertStillWanted = (body: CommandBody, aircraftId: string, step: Px4Action['op']) => {
+    const mission = one(db, 'SELECT status FROM missions WHERE id = ?', body.missionId);
+    const aircraft = one(db, 'SELECT state, mission_id FROM aircraft WHERE id = ?', aircraftId);
+    let why: string | null = null;
+    if (mission?.status !== 'active') why = `mission is ${mission?.status ?? 'missing'}`;
+    else if (aircraft?.mission_id !== body.missionId) why = 'aircraft left the mission';
+    else if (aircraft?.state !== 'launching' && aircraft?.state !== 'airborne') why = `aircraft is ${aircraft?.state}`;
+    if (why) throw new Error(`stopped before ${step}: ${why}`);
+  };
+
+  const execute = async (sock: dgram.Socket, vehicle: Vehicle, body: CommandBody, aircraftId: string, actions: Px4Action[]) => {
     for (const action of actions) {
       if (stopped) throw new Error('bridge closed');
+      if (action.op !== 'rtl' && action.op !== 'land') assertStillWanted(body, aircraftId, action.op);
       if (action.op === 'set_home') {
         await runCommand(sock, vehicle, CMD.DO_SET_HOME, [0, 0, 0, 0, action.lat, action.lon, action.altM]);
       } else if (action.op === 'arm') {
@@ -181,6 +199,8 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
       } else if (action.op === 'upload') {
         const target = targetOf(vehicle);
         if (target < 1) throw new Error('vehicle system id unknown');
+        vehicle.requestInbox = []; // left over from an earlier upload, see runCommand
+        vehicle.missionAckInbox = [];
         send(sock, vehicle, MSG.MISSION_COUNT, missionCountPayload(action.items.length, target, AUTOPILOT_COMPONENT_ID));
         for (let seq = 0; seq < action.items.length; seq++) {
           await waitRequest(vehicle, seq);
@@ -384,13 +404,13 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
               }
               const sock = socketFor(vehicle);
               if (!sock) {
-                finish(command, aircraftId, 'rejected', 'link socket is down');
+                finish(command, aircraftId, 'rejected', 'link socket is down', true);
                 return;
               }
-              await execute(sock, vehicle, outcome.actions);
+              await execute(sock, vehicle, command.body, aircraftId, outcome.actions);
               finish(command, aircraftId, 'sent', outcome.actions.map((a) => a.op).join(','));
             } catch (err) {
-              finish(command, aircraftId, 'rejected', (err as Error).message);
+              finish(command, aircraftId, 'rejected', (err as Error).message, true);
             } finally {
               inFlight.delete(key);
             }
@@ -444,7 +464,8 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
     return planPx4Actions(input);
   };
 
-  const finish = (command: SignedCommand, aircraftId: string, status: 'sent' | 'rejected', detail: string) => {
+  /** `alert`: a command that should have flown did not. Planner skips (expired, superseded) stay quiet. */
+  const finish = (command: SignedCommand, aircraftId: string, status: 'sent' | 'rejected', detail: string, alert = false) => {
     if (one(db, 'SELECT 1 FROM px4_dispatches WHERE command_id = ? AND aircraft_id = ?', command.body.id, aircraftId)) return;
     const aircraft = one(db, 'SELECT station_id FROM aircraft WHERE id = ?', aircraftId);
     tx(db, () => {
@@ -458,6 +479,7 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
         kind: command.body.kind,
         detail,
       });
+      if (alert) alertCommandRejected(db, command.body, `PX4 did not carry it out: ${detail}`, aircraftId);
     });
   };
 

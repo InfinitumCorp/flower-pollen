@@ -284,11 +284,24 @@ export function reportFirmwareInstall(db: DB, actor: string, aircraftId: string,
   return result;
 }
 
+/**
+ * The aircraft must have been launched on the mission. Read from the launch entry in the ledger,
+ * which outlives docking (clears `mission_id`) and telemetry retention.
+ */
+function assertFlewMission(db: DB, aircraftId: string, missionId: string) {
+  if (!one(db, 'SELECT 1 FROM missions WHERE id = ?', missionId)) throw notFound('mission');
+  const launched = one(db, `SELECT 1 FROM ledger, json_each(ledger.payload, '$.aircraft') AS a
+    WHERE ledger.type = 'mission.status' AND json_extract(ledger.payload, '$.id') = ?
+      AND json_extract(ledger.payload, '$.to') = 'active' AND a.value = ?`, missionId, aircraftId);
+  if (!launched) throw conflict('aircraft did not fly this mission');
+}
+
 export function recordCapture(db: DB, actor: string, input: { aircraftId: string; stationId: string; missionId?: string;
   uri: string; sha256: string; bytes: number }) {
   return tx(db, () => {
     getAircraftRow(db, input.aircraftId);
     getStationRow(db, input.stationId);
+    if (input.missionId) assertFlewMission(db, input.aircraftId, input.missionId);
     const id = randomUUID();
     run(db, 'INSERT INTO captures (id, aircraft_id, station_id, mission_id, uri, sha256, bytes, created_at) VALUES (?,?,?,?,?,?,?,?)',
       id, input.aircraftId, input.stationId, input.missionId ?? null, input.uri, input.sha256, input.bytes, now());

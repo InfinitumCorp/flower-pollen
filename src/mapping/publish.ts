@@ -54,21 +54,15 @@ export async function publishBundle(
   bundle: { reports: unknown[]; argusObservations: unknown[]; mapLayer: unknown },
 ): Promise<{ delivery: 'stored' | 'posted' | 'failed'; results: PostResult[] }> {
   const jobs: Array<Promise<PostResult>> = [];
-  if (target.feedUrl) jobs.push(postJson(target.feedUrl, target.feedToken, { reports: bundle.reports }));
-  if (target.argusUrl) jobs.push(postJson(target.argusUrl, target.feedToken, { observations: bundle.argusObservations }));
-  if (target.mapUrl) jobs.push(postJson(target.mapUrl, target.feedToken, bundle.mapLayer));
+  // The POSTs run in parallel, so each gets its failure handler as it starts: a rejection left
+  // unhandled while an earlier POST is still pending would exit the process.
+  const start = (url: string, body: unknown) => jobs.push(postJson(url, target.feedToken, body)
+    .catch((err: Error) => ({ url: 'unreachable', status: 0, body: err.message })));
+  if (target.feedUrl) start(target.feedUrl, { reports: bundle.reports });
+  if (target.argusUrl) start(target.argusUrl, { observations: bundle.argusObservations });
+  if (target.mapUrl) start(target.mapUrl, bundle.mapLayer);
   if (!jobs.length) return { delivery: 'stored', results: [] };
-  const results: PostResult[] = [];
-  let failed = false;
-  for (const job of jobs) {
-    try {
-      const result = await job;
-      results.push(result);
-      if (result.status < 200 || result.status >= 300) failed = true;
-    } catch (err) {
-      failed = true;
-      results.push({ url: 'unreachable', status: 0, body: (err as Error).message });
-    }
-  }
+  const results = await Promise.all(jobs);
+  const failed = results.some((r) => r.status < 200 || r.status >= 300);
   return { delivery: failed ? 'failed' : 'posted', results };
 }

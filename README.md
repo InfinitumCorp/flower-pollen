@@ -84,7 +84,11 @@ draft ──submit──▶ pending_approval ──approve (different commander)
                        aborted ◀──abort (any time before completion)──        recalling ──all docked/lost──▶ complete
 ```
 
-* **Two-person rule:** the author can never approve their own mission.
+* **Recall and abort:** a recall sends aircraft home. An abort that follows a recall is sent to every aircraft still
+  returning, and a linked PX4 vehicle lands where it is. Aborting an `active` mission leaves aircraft that are already
+  returning on their own (low battery, operator) on their way home.
+* **Two-person rule:** the author can never approve their own mission, also not after rotating their key.
+  It tells keys apart, not people: whoever holds two separate commander keys can pass it, so issue one per person.
 * **Planning:** the area polygon is split into [H3](https://h3geo.org) hexagons. The resolution is chosen so a
   hexagon at the mission's location is closest to `cellSizeM` across. Hexagons whose centres fall in a no-go zone are dropped,
   and each cell carries its H3 index (`h3`) so other systems can join on it.
@@ -95,7 +99,10 @@ draft ──submit──▶ pending_approval ──approve (different commander)
 * **Telemetry checks:** entering a no-go zone raises a critical alert and sends the aircraft home. Battery below 25 % sends it home.
   Altitude out of limits or leaving the area raises a warning. Alerts are de-duplicated until acknowledged.
 * **Safety sweep:** recalls missions past `maxDurationS`, marks silent stations offline and flags aircraft with
-  stale telemetry. It never declares an aircraft lost on its own; a human does that.
+  stale telemetry. It never declares an aircraft lost on its own; a human does that. It also raises critical
+  `launch_stalled` when an aircraft is still `launching` 5 minutes after the launch order, and `command_unacked` (once per
+  command) when a `return`, `recall` or `abort` expires with no station ack and no PX4 send while the aircraft is still flying.
+  Commands older than an hour are not reported.
 
 ## Station loop (Flower™ integration)
 
@@ -104,11 +111,13 @@ draft ──submit──▶ pending_approval ──approve (different commander)
 3. `GET /v1/stations/:id/commands?after=<last counter>` returns **signed commands** (below). Verify each one, execute it, then
    `POST /v1/stations/:id/commands/:commandId/ack` with `executed` or `rejected`. `GET /v1/stations/:id/orders` gives the same state as a
    plain snapshot, useful for display and debugging, but stations must act only on verified commands.
+   A `rejected` ack raises a `command_rejected` alert (critical for `return`, `recall` and `abort`), as does a command
+   that a linked PX4 vehicle refuses or does not answer.
 4. `POST /v1/telemetry` takes batched positions (up to 5000 points) as JSON, or as protobuf
    (`Content-Type: application/x-protobuf`, `infinitum.pollen.v1.TelemetryBatch` in [proto/pollen/v1/telemetry.proto](proto/pollen/v1/telemetry.proto)).
    The first point moves an aircraft from `launching` to `airborne`.
 5. `POST /v1/missions/:id/cells/:cellId/covered` when a cell is mapped.
-6. `POST /v1/aircraft/:id/dock` on recovery, then `POST /v1/captures` for each offloaded data manifest (Cumulus://Cloud™ URI + sha256).
+6. `POST /v1/aircraft/:id/dock` on recovery, then `POST /v1/captures` for each offloaded data manifest (Cumulus://Cloud™ URI + sha256). A station can only file captures for its own aircraft, and a `missionId` must name a mission that aircraft was launched on.
 
 ## Signed commands
 
@@ -145,6 +154,8 @@ A rejected or rolled-back request never appears.
 * Each event's `id` is its ledger sequence number. Reconnect with a `Last-Event-ID` header to receive what was missed.
   One reconnect replays at most 10,000 events; if more were missed, the server sends a `replay_truncated` event
   (whose `id` is where it stopped) and closes the stream, so the client reconnects and receives the next batch.
+* The server holds at most 4 MiB of unsent events per client. A replay that reaches this is cut short with
+  `replay_truncated`; a live stream that falls further behind is dropped. Either way, reconnect with `Last-Event-ID`.
 * `?types=mission.,alert.` filters by event-type prefix.
 * Station keys only see events for their own Flower™ and never see key-management events.
 * The caller's key or certificate is re-checked at every keep-alive (15 s). If it has been revoked or rotated, the stream is closed.
@@ -153,6 +164,9 @@ A rejected or rolled-back request never appears.
 
 `GET /v1/keys` lists keys without hashes. `POST /v1/keys/:id/rotate` (commander) or `POST /v1/me/rotate` (any key, for itself)
 issues a replacement with the same name, role and station binding. The old key stops working at once.
+
+`DELETE /v1/keys/:id` (commander) revokes a key. The last active commander key cannot be revoked (`409`), because no
+other role can create a new one. Rotate it, or create a second commander key first.
 
 ### Rotating `FP_MASTER_KEY`
 

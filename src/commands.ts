@@ -18,6 +18,7 @@ import { readSigningKeyPem, writeSigningKeyPem } from './secrets.ts';
 import { type DB, all, one, run, now } from './db.ts';
 import { record } from './ledger.ts';
 import { notFound, conflict } from './errors.ts';
+import { raiseAlert } from './domain/fleet.ts';
 
 export type CommandKind = 'launch' | 'task' | 'return' | 'recall' | 'abort';
 
@@ -137,6 +138,22 @@ export function ackCommand(db: DB, actor: string, stationId: string, id: string,
   if (r.acked_at) throw conflict('command already acknowledged');
   run(db, 'UPDATE station_commands SET acked_at = ?, ack_status = ?, ack_detail = ? WHERE id = ?', now(), status, detail ?? null, id);
   record(db, actor, 'command.acked', { id, stationId, counter: r.counter, kind: r.kind, status, detail: detail ?? null });
+  if (status === 'rejected') alertCommandRejected(db, JSON.parse(r.body) as CommandBody, `station refused it${detail ? `: ${detail}` : ''}`);
+}
+
+/**
+ * A command that was not carried out must reach the operators, not only the ledger. A refused
+ * return, recall or abort is critical: the aircraft may still be flying its previous task.
+ */
+export function alertCommandRejected(db: DB, body: CommandBody, why: string, aircraftId?: string) {
+  raiseAlert(db, {
+    kind: 'command_rejected',
+    severity: body.kind === 'launch' || body.kind === 'task' ? 'warning' : 'critical',
+    stationId: body.stationId,
+    missionId: body.missionId,
+    aircraftId: aircraftId ?? (body.aircraftIds.length === 1 ? body.aircraftIds[0] : null),
+    detail: `${body.kind} command ${body.counter}: ${why}`,
+  });
 }
 
 export type VerifyResult = { ok: true } | { ok: false; reason: 'bad_signature' | 'wrong_station' | 'replayed' | 'expired' | 'unknown_key' };
