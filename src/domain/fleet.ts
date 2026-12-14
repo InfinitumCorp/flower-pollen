@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type DB, type Row, all, one, run, now, tx } from '../db.ts';
 import { record } from '../ledger.ts';
-import { badRequest, conflict, notFound } from '../errors.ts';
+import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 
 // ---------- Flower(TM) stations ----------
 
@@ -88,6 +88,7 @@ export const aircraftView = (r: Row) => ({
   healthPct: r.health_pct,
   firmware: r.firmware,
   missionId: r.mission_id,
+  quarantined: !!r.quarantined,
   lastPosition: r.last_lat == null ? null : { lat: r.last_lat, lon: r.last_lon, altM: r.last_alt_m },
   lastSeenAt: r.last_seen_at,
 });
@@ -134,6 +135,25 @@ export function transitionAircraft(db: DB, actor: string, id: string, to: Aircra
     run(db, 'UPDATE aircraft SET state = ? WHERE id = ?', to, id);
     record(db, actor, 'aircraft.state', { id, from: a.state, to, reason: reason ?? null });
     return getAircraft(db, id);
+  });
+}
+
+/**
+ * Manual maintenance hold. Leaving it lifts a firmware quarantine, which only a person may do:
+ * a Flower(TM) must first report a matching attested install.
+ */
+export function setMaintenance(db: DB, p: { role: string }, actor: string, id: string, action: 'enter' | 'exit', reason?: string) {
+  return tx(db, () => {
+    if (action === 'exit' && getAircraftRow(db, id).quarantined) {
+      if (p.role === 'station') {
+        throw forbidden('aircraft is quarantined for a firmware hash mismatch; install the attested image or ask an operator');
+      }
+      transitionAircraft(db, actor, id, 'docked', reason);
+      run(db, 'UPDATE aircraft SET quarantined = 0 WHERE id = ?', id);
+      record(db, actor, 'aircraft.quarantine_lifted', { aircraftId: id, reason: reason ?? null });
+      return getAircraft(db, id);
+    }
+    return transitionAircraft(db, actor, id, action === 'enter' ? 'maintenance' : 'docked', reason);
   });
 }
 
@@ -202,7 +222,7 @@ export function readiness(db: DB, stationId: string) {
   const ranked = rows.map((r) => {
     let action: 'fly' | 'charge' | 'inspect' | 'in_maintenance';
     if (r.state === 'maintenance') action = 'in_maintenance';
-    else if (r.health_pct < INSPECT_BELOW_HEALTH) action = 'inspect';
+    else if (r.quarantined || r.health_pct < INSPECT_BELOW_HEALTH) action = 'inspect';
     else if (r.battery_pct >= LAUNCH_MIN_BATTERY) action = 'fly';
     else action = 'charge';
     return { ...aircraftView(r), action };
@@ -273,14 +293,18 @@ export function reportFirmwareInstall(db: DB, actor: string, aircraftId: string,
     if (rel.sha256 !== sha256) {
       raiseAlert(db, { kind: 'firmware_hash_mismatch', severity: 'critical', aircraftId, stationId: a.station_id,
         detail: `reported hash for ${version} does not match attested release` });
-      if (a.state !== 'maintenance') transitionAircraft(db, actor, aircraftId, 'maintenance', 'firmware hash mismatch');
+      run(db, 'UPDATE aircraft SET quarantined = 1 WHERE id = ?', aircraftId);
+      // A lost aircraft cannot enter maintenance; the flag keeps it grounded once recovered.
+      if (a.state !== 'maintenance' && a.state !== 'lost') {
+        transitionAircraft(db, actor, aircraftId, 'maintenance', 'firmware hash mismatch');
+      }
       return null;
     }
-    run(db, 'UPDATE aircraft SET firmware = ? WHERE id = ?', version, aircraftId);
+    run(db, 'UPDATE aircraft SET firmware = ?, quarantined = 0 WHERE id = ?', version, aircraftId);
     record(db, actor, 'aircraft.firmware_installed', { aircraftId, version, sha256 });
     return getAircraft(db, aircraftId);
   });
-  if (!result) throw conflict('firmware hash mismatch; aircraft moved to maintenance');
+  if (!result) throw conflict('firmware hash mismatch; aircraft quarantined');
   return result;
 }
 

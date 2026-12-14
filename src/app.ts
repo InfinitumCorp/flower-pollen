@@ -405,7 +405,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     const { id } = IdParam.parse(req.params);
     const b = z.object({ action: z.enum(['enter', 'exit']), reason: z.string().max(500).optional() }).parse(req.body);
     if (p.role === 'station') requireStationScope(p, fleet.getAircraftRow(db, id).station_id);
-    return fleet.transitionAircraft(db, actorOf(p), id, b.action === 'enter' ? 'maintenance' : 'docked', b.reason);
+    return fleet.setMaintenance(db, p, actorOf(p), id, b.action, b.reason);
   });
   // The OpenClaw agent may only take actions that bring aircraft home or acknowledge alerts.
   app.post('/v1/aircraft/:id/return', async (req) => {

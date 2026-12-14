@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS aircraft (
   last_lon     REAL,
   last_alt_m   REAL,
   last_seen_at TEXT,
-  created_at   TEXT NOT NULL
+  created_at   TEXT NOT NULL,
+  quarantined  INTEGER NOT NULL DEFAULT 0  -- firmware hash mismatch not yet cleared
 );
 CREATE UNIQUE INDEX IF NOT EXISTS aircraft_bay ON aircraft(station_id, bay) WHERE bay IS NOT NULL;
 
@@ -416,6 +417,21 @@ export function closeDb(db: DB): boolean {
 
 /** Brings databases created by older versions up to the current schema. */
 function migrate(db: DB) {
+  migrateQuarantine(db);
+  migrateAgentRole(db);
+}
+
+/** v3: aircraft.quarantined. Aircraft still in maintenance after a firmware mismatch stay quarantined. */
+function migrateQuarantine(db: DB) {
+  if (db.prepare(`SELECT 1 FROM pragma_table_info('aircraft') WHERE name = 'quarantined'`).get()) return;
+  tx(db, () => {
+    db.exec(`ALTER TABLE aircraft ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0;
+      UPDATE aircraft SET quarantined = 1 WHERE state = 'maintenance'
+        AND id IN (SELECT aircraft_id FROM alerts WHERE kind = 'firmware_hash_mismatch');`);
+  });
+}
+
+function migrateAgentRole(db: DB) {
   // v2: api_keys.role allows 'agent' (OpenClaw). SQLite can't alter a CHECK, so rebuild the table.
   const sql = (db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'api_keys'`).get() as { sql: string }).sql;
   if (sql.includes("'agent'")) return;
