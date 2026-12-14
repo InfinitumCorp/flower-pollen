@@ -80,6 +80,12 @@ export function traverseVoxels(a: Vec3, b: Vec3, resolution: number): Array<[num
   return cells;
 }
 
+/** How many voxels `traverseVoxels` will visit for a segment, without walking it. */
+export function rayCells(a: Vec3, b: Vec3, resolution: number): number {
+  const steps = (p: number, q: number) => Math.abs(Math.floor(q / resolution) - Math.floor(p / resolution));
+  return Math.min(MAX_RAY_CELLS, steps(a.x, b.x) + steps(a.y, b.y) + steps(a.z, b.z)) + 1;
+}
+
 export class OccupancyOctree {
   readonly resolution: number;
   /** `level:ix,iy,iz` → log-odds. Level 0 is the leaf. */

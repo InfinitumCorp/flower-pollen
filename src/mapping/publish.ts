@@ -4,6 +4,8 @@ export interface PublishTarget {
   feedUrl?: string;
   feedToken?: string;
   argusUrl?: string;
+  /** ARGUS adapter credential. `feedToken` is ODIN's and is never sent to ARGUS. */
+  argusToken?: string;
   mapUrl?: string;
 }
 
@@ -56,11 +58,11 @@ export async function publishBundle(
   const jobs: Array<Promise<PostResult>> = [];
   // The POSTs run in parallel, so each gets its failure handler as it starts: a rejection left
   // unhandled while an earlier POST is still pending would exit the process.
-  const start = (url: string, body: unknown) => jobs.push(postJson(url, target.feedToken, body)
+  const start = (url: string, token: string | undefined, body: unknown) => jobs.push(postJson(url, token, body)
     .catch((err: Error) => ({ url: 'unreachable', status: 0, body: err.message })));
-  if (target.feedUrl) start(target.feedUrl, { reports: bundle.reports });
-  if (target.argusUrl) start(target.argusUrl, { observations: bundle.argusObservations });
-  if (target.mapUrl) start(target.mapUrl, bundle.mapLayer);
+  if (target.feedUrl) start(target.feedUrl, target.feedToken, { reports: bundle.reports });
+  if (target.argusUrl) start(target.argusUrl, target.argusToken, { observations: bundle.argusObservations });
+  if (target.mapUrl) start(target.mapUrl, target.feedToken, bundle.mapLayer);
   if (!jobs.length) return { delivery: 'stored', results: [] };
   const results = await Promise.all(jobs);
   const failed = results.some((r) => r.status < 200 || r.status >= 300);

@@ -18,6 +18,7 @@ import { createApiKey } from '../src/auth.ts';
 
 const AO = { originLat: 38.5, originLon: -77.6, sizeKm: 100 };
 const TOKEN = 'odin-test-token';
+const ARGUS_TOKEN = 'argus-observe-test-token';
 const KINDS = new Set(['contact', 'field-report', 'comms-degraded', 'resupply-request', 'casevac-request', 'position']);
 const AFF = new Set(['friendly', 'neutral', 'unknown']);
 
@@ -128,7 +129,8 @@ const readBody = (req: http.IncomingMessage) => new Promise<string>((resolve, re
 
 before(async () => {
   mock = http.createServer(async (req, res) => {
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+    const expected = req.url === '/api/argus/observations' ? ARGUS_TOKEN : TOKEN;
+    if (req.headers.authorization !== `Bearer ${expected}`) {
       res.writeHead(401).end(JSON.stringify({ error: 'feed token required' }));
       return;
     }
@@ -195,6 +197,7 @@ before(async () => {
       feedUrl: `${base}/api/feeds/json`,
       feedToken: TOKEN,
       argusUrl: `${base}/api/argus/observations`,
+      argusToken: ARGUS_TOKEN,
       mapUrl: `${base}/api/feeds/map`,
     },
   });

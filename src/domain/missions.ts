@@ -152,7 +152,7 @@ export function launchMission(db: DB, p: Principal, id: string) {
     const st = getStationRow(db, r.station_id);
     if (st.status !== 'online') throw conflict(`station ${st.callsign} is ${st.status}`);
 
-    const picks = all(db, `SELECT id FROM aircraft WHERE station_id = ? AND state = 'ready' AND battery_pct >= ? AND health_pct >= ?
+    const picks = all(db, `SELECT id FROM aircraft WHERE station_id = ? AND state = 'ready' AND quarantined = 0 AND battery_pct >= ? AND health_pct >= ?
                            ORDER BY battery_pct DESC, cycle_count ASC LIMIT ?`,
       r.station_id, LAUNCH_MIN_BATTERY, INSPECT_BELOW_HEALTH, r.requested_aircraft);
     if (picks.length === 0) throw conflict('no launch-ready aircraft at station');

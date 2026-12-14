@@ -18,7 +18,7 @@ import {
   type Llh, type Pose, type Vec3,
 } from '../mapping/geom.ts';
 import { decodeLidar, type LidarFrame, type Point3 } from '../mapping/lidar.ts';
-import { OccupancyOctree, probability } from '../mapping/occupancy.ts';
+import { OccupancyOctree, probability, rayCells } from '../mapping/occupancy.ts';
 import { applyRigid, icp, type Rigid } from '../mapping/icp.ts';
 import { filterRig, type SonarBeam, type SonarReturn } from '../mapping/sonar.ts';
 import { advise, type AvoidanceAdvisory, type BeamRange } from '../mapping/avoidance.ts';
@@ -34,6 +34,11 @@ const MAX_RANGE_M = 80;
 const MIN_RANGE_M = 0.15;
 const CLUSTER_M = 2;
 const SCAN_CAP = 600;
+// Ray casting is synchronous on the same thread as the safety sweep and abort requests, so both are bounded.
+/** Most voxels one LiDAR frame may cross. A full 4000-point frame at 80 m and 0.5 m resolution needs about 1M. */
+export const MAX_FRAME_VOXELS = 1_500_000;
+/** A map holding this many voxels takes no more LiDAR frames: every ingest loads and saves the whole map. */
+export const MAX_MAP_VOXELS = 2_000_000;
 
 export interface MapPose extends Pose {}
 
@@ -233,17 +238,19 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
         registration = { fitness: fit.fitness, converged: fit.converged, iterations: fit.iterations };
       }
     }
+    const origin: Vec3 = pose;
+    const rays = world.filter((pt) => {
+      const range = Math.hypot(pt.x - origin.x, pt.y - origin.y, pt.z - origin.z);
+      return range >= MIN_RANGE_M && range <= MAX_RANGE_M;
+    });
+    if (rays.reduce((n, pt) => n + rayCells(origin, pt, map.resolution_m), 0) > MAX_FRAME_VOXELS) {
+      throw badRequest(`frame crosses more than ${MAX_FRAME_VOXELS} voxels: send fewer points or use a coarser map resolution`);
+    }
+    const stored = Number(one(db, 'SELECT COUNT(*) AS n FROM occupancy_voxels WHERE map_id = ?', mapId)!.n);
+    if (stored >= MAX_MAP_VOXELS) throw conflict('map is full: start a new map');
     const tree = loadTree(db, mapId, map.resolution_m);
     let inserted = 0;
-    const origin: Vec3 = pose;
-    for (const pt of world) {
-      const dx = pt.x - origin.x;
-      const dy = pt.y - origin.y;
-      const dz = pt.z - origin.z;
-      const range = Math.hypot(dx, dy, dz);
-      if (range < MIN_RANGE_M || range > MAX_RANGE_M) continue;
-      inserted += tree.integrateRay(origin, pt, true).updated;
-    }
+    for (const pt of rays) inserted += tree.integrateRay(origin, pt, true).updated;
     saveTree(db, mapId, tree);
     storeScan(db, mapId, input.aircraftId, pose, world);
     rememberSource(db, map, `lidar:${input.frame.vendor}:${input.frame.sensorId}`);

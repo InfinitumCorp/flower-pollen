@@ -79,6 +79,8 @@ The advisory is labelled `advisoryOnly`. A `stop` or landing `abort` raises one 
 
 A station key only sees and writes maps bound to its Flower™. An `agent` key can read maps, feeds, and advisories. It cannot create a map, ingest, fuse, or publish.
 
+Ray casting runs on the same thread as the safety sweep, so LiDAR ingest is bounded. A frame whose rays cross more than 1,500,000 voxels is refused with `400` before any work; send fewer points or use a coarser `resolutionM`. A map already holding 2,000,000 voxels answers `409` to further LiDAR frames; start a new map. Sonar ingest and its obstacle advisory keep working on a full map.
+
 LiDAR body (up to 4000 points):
 
 ```json
@@ -126,6 +128,7 @@ ARGUS has no HTTP server in the reference repo. `FP_ARGUS_OBSERVE_URL` is the de
 | `FP_ODIN_FEED_URL` | Full URL of `POST /api/feeds/json`. Unset: publish stores the bundle and does not call out |
 | `FP_ODIN_FEED_TOKEN` | Bearer token (`ODIN_FEED_TOKEN` on the command core) |
 | `FP_ARGUS_OBSERVE_URL` | Adapter that accepts ARGUS observation records |
+| `FP_ARGUS_OBSERVE_TOKEN` | Bearer token for that adapter. `FP_ODIN_FEED_TOKEN` is never sent to it |
 | `FP_ODIN_MAP_URL` | Optional. Only if ODIN grows a map-layer route |
 
 A failed call is `delivery: "failed"` on the publish response. The bundle is still stored. Retry with another publish. Delivery does not roll the mission back or forward.

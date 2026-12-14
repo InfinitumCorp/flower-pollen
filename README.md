@@ -48,6 +48,7 @@ All settings are listed in [.env.example](.env.example).
 | `FP_ODIN_FEED_URL` | | `POST` target for ODIN° `ExternalReport` batches. Unset: publish only stores the bundle |
 | `FP_ODIN_FEED_TOKEN` | | Bearer token for that feed |
 | `FP_ARGUS_OBSERVE_URL` | | Adapter that accepts >_ARGUS observation records |
+| `FP_ARGUS_OBSERVE_TOKEN` | | Bearer token for that adapter. The ODIN° feed token is never sent to it |
 | `FP_ODIN_MAP_URL` | | Optional map-layer POST. Command Core has no such route yet |
 | `FP_ARGUS_TASK_STATUS_URL` | | Where survey-task status is posted. Unset: notify only stores it |
 | `FP_ARGUS_TASK_STATUS_TOKEN` | | Bearer token for that status URL |
@@ -237,7 +238,7 @@ The call creates a draft and returns it. It does not submit, approve, or launch,
 
 `GET /v1/aircraft/:id/track?missionId=&limit=` returns an aircraft's recent telemetry, oldest first.
 `GET /v1/stations/:id/readiness` ranks the station's aircraft for charge rotation: `fly` / `charge` / `inspect` / `in_maintenance`.
-`POST /v1/firmware` attests a release hash. Stations then report installs, and a hash mismatch quarantines the aircraft in maintenance.
+`POST /v1/firmware` attests a release hash. Stations then report installs, and a hash mismatch quarantines the aircraft in maintenance. A quarantined aircraft is never launched. The Flower™ cannot lift the quarantine on its own: it must report a matching attested install, or a commander or operator must take the aircraft out of maintenance. The flag also holds for an aircraft that was lost at the time of the mismatch and recovered later.
 `GET /v1/ledger`, `GET /v1/ledger/verify` serve the hash-chained, append-only event log (SQLite triggers block UPDATE/DELETE).
 This is the local stand-in for anchoring to Firmament Network™.
 
