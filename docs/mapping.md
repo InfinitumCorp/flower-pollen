@@ -79,6 +79,8 @@ The advisory is labelled `advisoryOnly`. A `stop` or landing `abort` raises one 
 
 A station key only sees and writes maps bound to its Flower™. An `agent` key can read maps, feeds, and advisories. It cannot create a map, ingest, fuse, or publish.
 
+Ray casting runs on the same thread as the safety sweep, so LiDAR ingest is bounded. A frame whose rays cross more than 1,500,000 voxels is refused with `400` before any work; send fewer points or use a coarser `resolutionM`. A map already holding 2,000,000 voxels answers `409` to further LiDAR frames; start a new map. Sonar ingest and its obstacle advisory keep working on a full map.
+
 LiDAR body (up to 4000 points):
 
 ```json
