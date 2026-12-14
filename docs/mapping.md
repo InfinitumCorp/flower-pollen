@@ -126,6 +126,7 @@ ARGUS has no HTTP server in the reference repo. `FP_ARGUS_OBSERVE_URL` is the de
 | `FP_ODIN_FEED_URL` | Full URL of `POST /api/feeds/json`. Unset: publish stores the bundle and does not call out |
 | `FP_ODIN_FEED_TOKEN` | Bearer token (`ODIN_FEED_TOKEN` on the command core) |
 | `FP_ARGUS_OBSERVE_URL` | Adapter that accepts ARGUS observation records |
+| `FP_ARGUS_OBSERVE_TOKEN` | Bearer token for that adapter. `FP_ODIN_FEED_TOKEN` is never sent to it |
 | `FP_ODIN_MAP_URL` | Optional. Only if ODIN grows a map-layer route |
 
 A failed call is `delivery: "failed"` on the publish response. The bundle is still stored. Retry with another publish. Delivery does not roll the mission back or forward.

@@ -48,6 +48,7 @@ All settings are listed in [.env.example](.env.example).
 | `FP_ODIN_FEED_URL` | | `POST` target for ODIN° `ExternalReport` batches. Unset: publish only stores the bundle |
 | `FP_ODIN_FEED_TOKEN` | | Bearer token for that feed |
 | `FP_ARGUS_OBSERVE_URL` | | Adapter that accepts >_ARGUS observation records |
+| `FP_ARGUS_OBSERVE_TOKEN` | | Bearer token for that adapter. The ODIN° feed token is never sent to it |
 | `FP_ODIN_MAP_URL` | | Optional map-layer POST. Command Core has no such route yet |
 | `FP_ARGUS_TASK_STATUS_URL` | | Where survey-task status is posted. Unset: notify only stores it |
 | `FP_ARGUS_TASK_STATUS_TOKEN` | | Bearer token for that status URL |

@@ -101,7 +101,7 @@ export interface AppOptions {
   px4?: { allowRemote: boolean; bridge: Px4Bridge | null };
   /**
    * Where map feeds are posted. Omit to read FP_ODIN_FEED_URL, FP_ODIN_FEED_TOKEN,
-   * FP_ARGUS_OBSERVE_URL and FP_ODIN_MAP_URL. Pass an object (even empty) to ignore the environment.
+   * FP_ARGUS_OBSERVE_URL, FP_ARGUS_OBSERVE_TOKEN and FP_ODIN_MAP_URL. Pass an object (even empty) to ignore the environment.
    */
   odin?: PublishTarget;
   /**
@@ -140,6 +140,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     feedUrl: process.env.FP_ODIN_FEED_URL,
     feedToken: process.env.FP_ODIN_FEED_TOKEN,
     argusUrl: process.env.FP_ARGUS_OBSERVE_URL,
+    argusToken: process.env.FP_ARGUS_OBSERVE_TOKEN,
     mapUrl: process.env.FP_ODIN_MAP_URL,
   };
   const taskStatus = opts.taskStatus ?? {

@@ -15,6 +15,7 @@ import { DECISION_KINDS } from '../src/domain/reports.ts';
 import { VERSION } from '../src/release.ts';
 
 const TOKEN = 'ship-token';
+const ARGUS_TOKEN = 'argus-observe-test-token';
 const area = [[0.001, 0], [0.01, 0], [0.01, 0.009], [0.001, 0.009]];
 const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
 
@@ -63,7 +64,8 @@ before(async () => {
       const body = raw ? JSON.parse(raw) : null;
       const auth = req.headers.authorization;
       received.push({ path: req.url ?? '', auth, body });
-      if (auth !== `Bearer ${TOKEN}`) {
+      // Each peer accepts only its own credential: the ARGUS adapter never sees the ODIN token.
+      if (auth !== `Bearer ${req.url === '/observe' ? ARGUS_TOKEN : TOKEN}`) {
         res.writeHead(401).end('{}');
         return;
       }
@@ -79,7 +81,7 @@ before(async () => {
 
   db = openDb();
   app = buildApp(db, {
-    odin: { feedUrl: `${base}/feeds`, feedToken: TOKEN, argusUrl: `${base}/observe` },
+    odin: { feedUrl: `${base}/feeds`, feedToken: TOKEN, argusUrl: `${base}/observe`, argusToken: ARGUS_TOKEN },
     taskStatus: { url: `${base}/task-status`, token: TOKEN },
   });
   tx(db, () => {
