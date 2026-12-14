@@ -116,7 +116,8 @@ draft ──submit──▶ pending_approval ──approve (different commander)
    that a linked PX4 vehicle refuses or does not answer.
 4. `POST /v1/telemetry` takes batched positions (up to 5000 points) as JSON, or as protobuf
    (`Content-Type: application/x-protobuf`, `infinitum.pollen.v1.TelemetryBatch` in [proto/pollen/v1/telemetry.proto](proto/pollen/v1/telemetry.proto)).
-   The first point moves an aircraft from `launching` to `airborne`.
+   The first point moves an aircraft from `launching` to `airborne`. A point older than the one already held
+   (a replay after a link outage) is stored and checked, but does not change the aircraft's current position or battery.
 5. `POST /v1/missions/:id/cells/:cellId/covered` when a cell is mapped.
 6. `POST /v1/aircraft/:id/dock` on recovery, then `POST /v1/captures` for each offloaded data manifest (Cumulus://Cloud™ URI + sha256). A station can only file captures for its own aircraft, and a `missionId` must name a mission that aircraft was launched on.
 
@@ -236,7 +237,7 @@ The call creates a draft and returns it. It does not submit, approve, or launch,
 
 ## Other endpoints
 
-`GET /v1/aircraft/:id/track?missionId=&limit=` returns an aircraft's recent telemetry, oldest first.
+`GET /v1/aircraft/:id/track?missionId=&limit=` returns an aircraft's recent telemetry, oldest first by the time of the fix.
 `GET /v1/stations/:id/readiness` ranks the station's aircraft for charge rotation: `fly` / `charge` / `inspect` / `in_maintenance`.
 `POST /v1/firmware` attests a release hash. Stations then report installs, and a hash mismatch quarantines the aircraft in maintenance. A quarantined aircraft is never launched. The Flower™ cannot lift the quarantine on its own: it must report a matching attested install, or a commander or operator must take the aircraft out of maintenance. The flag also holds for an aircraft that was lost at the time of the mismatch and recovered later.
 `GET /v1/ledger`, `GET /v1/ledger/verify` serve the hash-chained, append-only event log (SQLite triggers block UPDATE/DELETE).

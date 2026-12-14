@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS aircraft (
   last_alt_m   REAL,
   last_seen_at TEXT,
   created_at   TEXT NOT NULL,
-  quarantined  INTEGER NOT NULL DEFAULT 0  -- firmware hash mismatch not yet cleared
+  quarantined  INTEGER NOT NULL DEFAULT 0, -- firmware hash mismatch not yet cleared
+  last_fix_at  TEXT     -- time of the point behind last_lat/last_lon, never later than its receipt
 );
 CREATE UNIQUE INDEX IF NOT EXISTS aircraft_bay ON aircraft(station_id, bay) WHERE bay IS NOT NULL;
 
@@ -418,6 +419,7 @@ export function closeDb(db: DB): boolean {
 /** Brings databases created by older versions up to the current schema. */
 function migrate(db: DB) {
   migrateQuarantine(db);
+  migrateLastFix(db);
   migrateAgentRole(db);
 }
 
@@ -429,6 +431,12 @@ function migrateQuarantine(db: DB) {
       UPDATE aircraft SET quarantined = 1 WHERE state = 'maintenance'
         AND id IN (SELECT aircraft_id FROM alerts WHERE kind = 'firmware_hash_mismatch');`);
   });
+}
+
+/** v4: aircraft.last_fix_at. */
+function migrateLastFix(db: DB) {
+  if (db.prepare(`SELECT 1 FROM pragma_table_info('aircraft') WHERE name = 'last_fix_at'`).get()) return;
+  db.exec('ALTER TABLE aircraft ADD COLUMN last_fix_at TEXT');
 }
 
 function migrateAgentRole(db: DB) {
