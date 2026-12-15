@@ -159,7 +159,7 @@ export function launchMission(db: DB, p: Principal, id: string) {
 
     const actor = actorOf(p);
     for (const a of picks) {
-      run(db, `UPDATE aircraft SET state = 'launching', mission_id = ?, bay = NULL WHERE id = ?`, id, a.id);
+      run(db, `UPDATE aircraft SET state = 'launching', mission_id = ?, bay = NULL, last_fix_at = NULL WHERE id = ?`, id, a.id);
     }
     run(db, 'UPDATE missions SET started_at = ? WHERE id = ?', now(), id);
     setStatus(db, actor, r, 'active', { aircraft: picks.map((a) => a.id) });
@@ -378,10 +378,17 @@ export function ingestTelemetry(db: DB, p: Principal, points: TelemetryPoint[]) 
         rejected.push({ aircraftId: pt.aircraftId, reason: 'aircraft not on this station\'s mission' }); continue;
       }
 
-      const ts = pt.ts ?? now();
+      const received = now();
+      // One format for every row, so that history sorts and prunes by time.
+      const ts = pt.ts ? new Date(pt.ts).toISOString() : received;
       ins.run(a.id, a.mission_id, ts, pt.lat, pt.lon, pt.altM, pt.batteryPct);
-      run(db, 'UPDATE aircraft SET last_lat = ?, last_lon = ?, last_alt_m = ?, battery_pct = ?, last_seen_at = ? WHERE id = ?',
-        pt.lat, pt.lon, pt.altM, pt.batteryPct, now(), a.id);
+      // A link that reconnects may replay buffered points. They go into the history and the checks below,
+      // but must not move the current position back. Capped at receipt: a fast clock cannot freeze it.
+      const fix = ts < received ? ts : received;
+      run(db, 'UPDATE aircraft SET last_seen_at = ? WHERE id = ?', received, a.id);
+      run(db, `UPDATE aircraft SET last_lat = ?, last_lon = ?, last_alt_m = ?, battery_pct = ?, last_fix_at = ?
+               WHERE id = ? AND (last_fix_at IS NULL OR last_fix_at <= ?)`,
+        pt.lat, pt.lon, pt.altM, pt.batteryPct, fix, a.id, fix);
       accepted++;
 
       let state = a.state;

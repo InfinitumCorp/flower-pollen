@@ -34,7 +34,7 @@ Sensor frame is +X forward, +Y left, +Z up. The map frame is local ENU: +X east,
 
 ### Occupancy
 
-`OccupancyOctree` stores leaf log-odds and pushes an occupied value up to ancestor cells so a coarse query still sees the obstacle. A hit adds 2, a miss subtracts 0.4, clamped to [-2, 3.5]. One hit stays occupied through a few grazing misses. The ray marks free space along its length and occupied at the endpoint. The sensor's own cell is left unknown.
+`OccupancyOctree` stores leaf log-odds and pushes an occupied value up to ancestor cells so a coarse query still sees the obstacle. A hit adds 2, a miss subtracts 0.4, clamped to [-2, 3.5]. One hit stays occupied through a few grazing misses. The ray marks free space along its length and occupied at the endpoint. The sensor's own cell is left unknown. A point query loads only the 2x2x2 block around the point; export, feeds and landing site load only occupied voxels.
 
 This follows the published log-odds idea (a hit and a miss as evidence). The octomap library is not a dependency and none of its source is included.
 
