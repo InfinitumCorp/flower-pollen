@@ -41,12 +41,18 @@ export function fleetPositionReports(db: DB, p: Principal, time = now()): Extern
       sourceRef: `station:${s.callsign}`,
     });
   }
+  // A report's time is when its position was taken. last_seen_at is not that: docking and status reports
+  // refresh it. A launch clears last_fix_at, so until the new flight reports, telemetry history dates it.
   const aircraft = all(db,
-    `SELECT serial, last_lat, last_lon, state, last_seen_at FROM aircraft
+    `SELECT serial, last_lat, last_lon, state,
+       COALESCE(last_fix_at, (SELECT MIN(MAX(t.ts), ?2) FROM telemetry t WHERE t.aircraft_id = aircraft.id)) AS fix_at
+     FROM aircraft
      WHERE last_lat IS NOT NULL AND last_lon IS NOT NULL AND (?1 IS NULL OR station_id = ?1)
      ORDER BY serial`,
-    stationId);
+    stationId, time);
   for (const a of aircraft) {
+    // Age unknown (history pruned): leave it out rather than present it as current.
+    if (!a.fix_at) continue;
     reports.push({
       source: ODIN_SOURCE,
       kind: 'position',
@@ -55,7 +61,7 @@ export function fleetPositionReports(db: DB, p: Principal, time = now()): Extern
       callsign: a.serial,
       confidence: 0.9,
       affiliation: 'friendly',
-      time: a.last_seen_at ?? time,
+      time: a.fix_at,
       detail: clip(`POLLEN ${a.serial} ${a.state}`),
       sourceRef: `aircraft:${a.serial}`,
     });

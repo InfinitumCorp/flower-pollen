@@ -234,7 +234,7 @@ The call creates a draft and returns it. It does not submit, approve, or launch,
 
 ## ODIN fleet reporting
 
-`GET /v1/reports/odin` previews ownship `position` reports: one for each Flower™ callsign, and one for each POLLEN™ serial that has telemetry. A station key only sees its own Flower™. `POST /v1/reports/odin` (commander or operator) posts `{ "reports": [...] }` to `FP_ODIN_FEED_URL` when that is set, and always stores the batch. The kinds that open an ODIN decision on their own are not used. Map publish is unchanged and is still how obstacle contacts are reported. See [docs/release.md](docs/release.md).
+`GET /v1/reports/odin` previews ownship `position` reports: one for each Flower™ callsign, and one for each POLLEN™ serial that has telemetry. A station key only sees its own Flower™. An aircraft report's `time` is when its position was taken, not when the aircraft was last heard from, so a docked or silent aircraft shows an old time. A position whose age is no longer known is left out. `POST /v1/reports/odin` (commander or operator) posts `{ "reports": [...] }` to `FP_ODIN_FEED_URL` when that is set, and always stores the batch. The kinds that open an ODIN decision on their own are not used. Map publish is unchanged and is still how obstacle contacts are reported. See [docs/release.md](docs/release.md).
 
 `GET /v1/release` returns the package version and which of PX4, the ODIN feed, the ARGUS observation adapter, and the task-status URL are configured. Values are booleans. `GET /health` does not include them.
 
