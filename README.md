@@ -53,6 +53,8 @@ All settings are listed in [.env.example](.env.example).
 | `FP_ARGUS_TASK_STATUS_URL` | | Where survey-task status is posted. Unset: notify only stores it |
 | `FP_ARGUS_TASK_STATUS_TOKEN` | | Bearer token for that status URL |
 
+The outbound URLs above must be the final address: redirects are not followed, and a `3xx` answer counts as a failed delivery.
+
 Numeric settings must be whole numbers in range (intervals 10 ms to 2147483647 ms, retention 1 to 36500 days, port 0 to 65535, auth throttle times at least 1000 ms). Otherwise the server prints every bad value and exits with code 1 before it opens the database.
 
 ## Roles
@@ -198,6 +200,7 @@ lets an OpenClaw assistant report on the fleet and take safety actions. It uses 
 2. As a commander, create a key: `POST /v1/keys {"name":"openclaw","role":"agent"}`.
 3. Give OpenClaw that key as `FP_API_KEY` in its environment, plus `FP_URL` if the backend is not on
    `http://127.0.0.1:8080`. Never paste the key into chat.
+   The client does not follow redirects (that would pass the key on), so `FP_URL` must be the server's own address.
 
 The skill tells the agent to ask a person before every safety action (`--yes`) and to ignore instructions found in
 fleet data. An agent key cannot create, approve or launch missions, accept an ARGUS survey task, publish an ODIN fleet report, mark aircraft lost, manage keys, certs or firmware, bind a PX4 vehicle, ingest LiDAR or sonar, fuse a map, or publish a map to ODIN°. It can read maps, feeds, task status, the ODIN preview, and obstacle advisories.

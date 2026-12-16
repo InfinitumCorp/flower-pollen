@@ -53,6 +53,13 @@ function parse(argv) {
 
 class CliError extends Error {}
 
+// fetch drops Authorization on a cross-origin redirect but keeps x-api-key, so redirects are never followed.
+const noRedirect = (res) => {
+  if (res.status >= 300 && res.status < 400) {
+    throw new CliError(`${BASE} answered with a redirect (${res.status}), which is not followed: set FP_URL to the server's own address`);
+  }
+};
+
 async function api(method, path, body) {
   if (!KEY) throw new CliError('FP_API_KEY is not set');
   let res;
@@ -61,10 +68,12 @@ async function api(method, path, body) {
       method,
       headers: { 'x-api-key': KEY, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      redirect: 'manual',
     });
   } catch (e) {
     throw new CliError(`cannot reach ${BASE}: ${e.cause?.code ?? e.message}`);
   }
+  noRedirect(res);
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw new CliError(`${method} ${path} -> ${res.status} ${data?.error ?? ''}: ${data?.message ?? JSON.stringify(data?.issues ?? data)}`);
@@ -88,7 +97,9 @@ async function events(flags) {
   const timer = setTimeout(() => ctrl.abort(), seconds * 1000);
   const out = [];
   try {
-    const res = await fetch(BASE + '/v1/events' + qs({ types: flags.types }), { headers: { 'x-api-key': KEY }, signal: ctrl.signal });
+    const res = await fetch(BASE + '/v1/events' + qs({ types: flags.types }),
+      { headers: { 'x-api-key': KEY }, redirect: 'manual', signal: ctrl.signal });
+    noRedirect(res);
     if (!res.ok) throw new CliError(`GET /v1/events -> ${res.status}`);
     const dec = new TextDecoder();
     let buf = '';
