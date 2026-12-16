@@ -121,7 +121,16 @@ const MAX_SSE_BUFFERED_BYTES = 4 * 1024 * 1024;
  */
 function eventStation(db: DB, e: LedgerEvent): string | null | undefined {
   if (e.type.startsWith('api_key.')) return undefined;
-  const p = e.payload ?? {};
+  let p = e.payload ?? {};
+  // Some entries name only a row; take the owner from that row.
+  if (e.type === 'map.fused' || e.type === 'map.published') {
+    p = { stationId: one(db, 'SELECT station_id FROM occupancy_maps WHERE id = ?', p.destId ?? p.mapId)?.station_id };
+  } else if (e.type === 'survey_task.notified') {
+    p = { stationId: one(db, 'SELECT station_id FROM survey_tasks WHERE id = ?', p.id)?.station_id };
+  } else if (e.type === 'alert.acknowledged') {
+    const a = one(db, 'SELECT station_id, mission_id, aircraft_id FROM alerts WHERE id = ?', p.id);
+    p = { stationId: a?.station_id, missionId: a?.mission_id, aircraftId: a?.aircraft_id };
+  }
   if (typeof p.stationId === 'string') return p.stationId;
   if (e.type.startsWith('station.')) return p.id;
   const missionId = p.missionId ?? (e.type.startsWith('mission.') ? p.id : null);

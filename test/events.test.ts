@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { openDb, tx, type DB } from '../src/db.ts';
 import { buildApp } from '../src/app.ts';
 import { createApiKey } from '../src/auth.ts';
+import { raiseAlert } from '../src/domain/fleet.ts';
 
 let db: DB;
 let app: FastifyInstance;
@@ -155,4 +156,32 @@ test('track returns telemetry oldest first', async () => {
   const t = (await api('op', 'GET', `/v1/aircraft/${a.id}/track?missionId=${m.id}&limit=2`)).body;
   assert.equal(t.length, 2);
   assert.deepEqual(t.map((p: any) => p.batteryPct), [89, 88]);
+});
+
+test('stations get events that name only their map, alert or survey task', async () => {
+  const f1 = stream('F1');
+  const f2 = stream('F2');
+  await new Promise((r) => setTimeout(r, 50));
+
+  const map = (await api('op', 'POST', '/v1/maps', { name: 'pad', stationId: ids.F1, originLat: 0, originLon: 0 })).body;
+  const source = (await api('op', 'POST', '/v1/maps', { name: 'survey', originLat: 0, originLon: 0 })).body;
+  assert.equal((await api('op', 'POST', `/v1/maps/${map.id}/fuse`, { sourceMapId: source.id })).status, 200);
+  assert.equal((await api('op', 'POST', `/v1/maps/${map.id}/publish`)).status, 200);
+
+  tx(db, () => raiseAlert(db, { kind: 'test', severity: 'info', detail: 'd', stationId: ids.F1 }));
+  const alert = (await api('op', 'GET', '/v1/alerts')).body.find((a: any) => a.kind === 'test');
+  assert.equal((await api('op', 'POST', `/v1/alerts/${alert.id}/ack`)).status, 204);
+
+  const task = await api('op', 'POST', '/v1/tasking', { source: 'argus', externalId: 'ev-1', kind: 'survey', name: 'ev',
+    stationId: ids.F1, area: [[0.001, 0], [0.004, 0], [0.004, 0.003], [0.001, 0.003]], minAltM: 10, maxAltM: 100,
+    maxDurationS: 600, requestedAircraft: 1 });
+  assert.equal(task.status, 201);
+  assert.equal((await api('op', 'POST', `/v1/tasking/${task.body.id}/notify`)).status, 200);
+
+  const wanted = ['map.fused', 'map.published', 'alert.acknowledged', 'survey_task.notified'];
+  await until(() => wanted.every((t) => f1.events.some((e) => e.type === t)));
+  assert.ok(!f2.events.some((e) => wanted.includes(e.type)), 'F2 must not see F1 events');
+
+  f1.close(); f2.close();
+  await Promise.all([f1.done, f2.done]);
 });

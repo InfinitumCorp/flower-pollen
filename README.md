@@ -161,7 +161,8 @@ A rejected or rolled-back request never appears.
 * The server holds at most 4 MiB of unsent events per client. A replay that reaches this is cut short with
   `replay_truncated`; a live stream that falls further behind is dropped. Either way, reconnect with `Last-Event-ID`.
 * `?types=mission.,alert.` filters by event-type prefix.
-* Station keys only see events for their own Flower™ and never see key-management events.
+* Station keys only see events for their own Flower™ and never see key-management events. This includes
+  events for its maps, alerts and survey tasks.
 * The caller's key or certificate is re-checked at every keep-alive (15 s). If it has been revoked or rotated, the stream is closed.
 
 ## Keys
