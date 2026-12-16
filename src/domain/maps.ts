@@ -37,7 +37,7 @@ const SCAN_CAP = 600;
 // Ray casting is synchronous on the same thread as the safety sweep and abort requests, so both are bounded.
 /** Most voxels one LiDAR frame may cross. A full 4000-point frame at 80 m and 0.5 m resolution needs about 1M. */
 export const MAX_FRAME_VOXELS = 1_500_000;
-/** A map holding this many voxels takes no more LiDAR frames: every ingest loads and saves the whole map. */
+/** A map holding this many voxels takes no more LiDAR frames: a wide frame can load all of them. */
 export const MAX_MAP_VOXELS = 2_000_000;
 
 export interface MapPose extends Pose {}
@@ -86,8 +86,31 @@ function treeOf(resolution: number, rows: Row[]): OccupancyOctree {
   return tree;
 }
 
-const loadTree = (db: DB, id: string, resolution: number) =>
-  treeOf(resolution, all(db, 'SELECT ix, iy, iz, log_odds FROM occupancy_voxels WHERE map_id = ?', id));
+/** Stored leaves inside the box around these cells. A ray never leaves the box around its two ends. */
+function loadBox(db: DB, id: string, resolution: number, cells: Array<[number, number, number]>) {
+  if (!cells.length) return new OccupancyOctree(resolution);
+  const lo = [...cells[0]];
+  const hi = [...cells[0]];
+  for (const cell of cells) {
+    for (let i = 0; i < 3; i++) {
+      lo[i] = Math.min(lo[i], cell[i]);
+      hi[i] = Math.max(hi[i], cell[i]);
+    }
+  }
+  return treeOf(resolution, all(db,
+    `SELECT ix, iy, iz, log_odds FROM occupancy_voxels
+     WHERE map_id = ? AND ix BETWEEN ? AND ? AND iy BETWEEN ? AND ? AND iz BETWEEN ? AND ?`,
+    id, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]));
+}
+
+/** Loads what integrating rays from `origin` to each of `ends` can read or write. */
+function loadRays(db: DB, id: string, resolution: number, origin: Vec3, ends: Vec3[]) {
+  const grid = new OccupancyOctree(resolution);
+  return loadBox(db, id, resolution, ends.length ? [origin, ...ends].map((p) => grid.indexAt(p)) : []);
+}
+
+const countOccupied = (db: DB, id: string) =>
+  Number(one(db, 'SELECT COUNT(*) AS n FROM occupancy_voxels WHERE map_id = ? AND log_odds >= ?', id, OCCUPIED_LOG_ODDS)!.n);
 
 /** Occupied leaves only, for readers that never look at free or unknown space. */
 const loadOccupied = (db: DB, id: string, resolution: number) =>
@@ -168,7 +191,7 @@ export function createMap(db: DB, p: Principal, input: CreateMapInput) {
 
 export function getMap(db: DB, id: string) {
   const r = mapRow(db, id);
-  const occupied = Number(one(db, 'SELECT COUNT(*) AS n FROM occupancy_voxels WHERE map_id = ? AND log_odds >= 0.4', id)!.n);
+  const occupied = countOccupied(db, id);
   const aircraft = all(db, 'SELECT aircraft_id FROM map_scans WHERE map_id = ? ORDER BY aircraft_id', id).map((a) => a.aircraft_id as string);
   return mapView(r, { occupied, aircraft });
 }
@@ -259,7 +282,7 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
     }
     const stored = Number(one(db, 'SELECT COUNT(*) AS n FROM occupancy_voxels WHERE map_id = ?', mapId)!.n);
     if (stored >= MAX_MAP_VOXELS) throw conflict('map is full: start a new map');
-    const tree = loadTree(db, mapId, map.resolution_m);
+    const tree = loadRays(db, mapId, map.resolution_m, origin, rays);
     let inserted = 0;
     for (const pt of rays) inserted += tree.integrateRay(origin, pt, true).updated;
     saveTree(db, mapId, tree);
@@ -274,7 +297,7 @@ export function ingestLidar(db: DB, p: Principal, mapId: string, input: {
       position: llh,
       points: sensor.length,
       rays: inserted,
-      occupied: tree.occupiedLeaves().length,
+      occupied: countOccupied(db, mapId),
       registration,
       monitor,
       ts: input.ts ?? now(),
@@ -336,16 +359,18 @@ export function ingestSonar(db: DB, p: Principal, mapId: string, input: {
     scopeMap(p, map);
     const aircraft = aircraftFor(db, p, map, input.aircraftId);
     const { filtered, histories } = filterRig(input.beams, input.returns, sonarHistory(db, mapId, input.aircraftId));
-    const tree = loadTree(db, mapId, map.resolution_m);
     const byBeam = new Map(input.beams.map((b) => [b.id, b]));
-    let rays = 0;
+    const ends: Vec3[] = [];
     for (const f of filtered) {
       if (!f.accepted || f.rangeM === null) continue;
       const beam = byBeam.get(f.beamId);
       if (!beam) continue;
       const end = add(input.pose, scale(mul(rotation(input.pose), direction(beam.azimuthRad, beam.elevationRad)), f.rangeM));
-      rays += tree.integrateRay(input.pose, end, true).updated;
+      ends.push(end);
     }
+    const tree = loadRays(db, mapId, map.resolution_m, input.pose, ends);
+    let rays = 0;
+    for (const end of ends) rays += tree.integrateRay(input.pose, end, true).updated;
     saveTree(db, mapId, tree);
     for (const [beamId, ranges] of histories) {
       run(db,
@@ -383,7 +408,7 @@ export function ingestSonar(db: DB, p: Principal, mapId: string, input: {
       advisory,
       monitor,
       rays,
-      occupied: tree.occupiedLeaves().length,
+      occupied: countOccupied(db, mapId),
     };
   });
 }
@@ -402,16 +427,16 @@ export function fuseMaps(db: DB, p: Principal, destId: string, sourceId: string)
     const source = mapRow(db, sourceId);
     scopeMap(p, dest);
     if (p.role === 'station') scopeMap(p, source);
-    const srcTree = loadTree(db, sourceId, source.resolution_m);
-    const dstTree = loadTree(db, destId, dest.resolution_m);
+    const srcTree = loadOccupied(db, sourceId, source.resolution_m);
     const delta = llhDeltaEnu(originOf(dest), originOf(source));
-    let merged = 0;
-    for (const v of srcTree.occupiedLeaves()) {
-      const at = add(srcTree.center(v.ix, v.iy, v.iz), delta);
-      const [ix, iy, iz] = dstTree.indexAt(at);
-      dstTree.mergeVoxel(ix, iy, iz, v.logOdds);
-      merged++;
-    }
+    const grid = new OccupancyOctree(dest.resolution_m);
+    const incoming = srcTree.occupiedLeaves().map((v) => ({
+      cell: grid.indexAt(add(srcTree.center(v.ix, v.iy, v.iz), delta)),
+      logOdds: v.logOdds,
+    }));
+    const dstTree = loadBox(db, destId, dest.resolution_m, incoming.map((v) => v.cell));
+    for (const v of incoming) dstTree.mergeVoxel(...v.cell, v.logOdds);
+    const merged = incoming.length;
     saveTree(db, destId, dstTree);
     const sources = new Set<string>([...JSON.parse(dest.sources) as string[], ...JSON.parse(source.sources) as string[], `fuse:${sourceId}`]);
     run(db, 'UPDATE occupancy_maps SET sources = ? WHERE id = ?', JSON.stringify([...sources]), destId);
@@ -451,7 +476,7 @@ export function landingSite(db: DB, id: string, near: { x: number; y: number; z:
 /** CCSDS telemetry packet for the current map. Command bit is clear. */
 export function mapPacket(db: DB, id: string): { hex: string; apid: number; command: false; octets: number } {
   const map = mapRow(db, id);
-  const occupied = Number(one(db, 'SELECT COUNT(*) AS n FROM occupancy_voxels WHERE map_id = ? AND log_odds >= 0.4', id)!.n);
+  const occupied = countOccupied(db, id);
   const payload = Buffer.from(`POLLEN map ${id} occupied=${occupied}`, 'utf8');
   const seq = occupied & 0x3fff;
   const packet = encodeSpacePacket({
