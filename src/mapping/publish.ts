@@ -23,6 +23,9 @@ async function postJson(url: string, token: string | undefined, body: unknown): 
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
+    // A redirect is a failed delivery. Following one can turn the POST into a GET whose 200 reads as
+    // delivered, or send the document to a host that was never configured.
+    redirect: 'manual',
     signal: AbortSignal.timeout(4_000),
   });
   const text = await res.text();

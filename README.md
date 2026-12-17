@@ -53,6 +53,8 @@ All settings are listed in [.env.example](.env.example).
 | `FP_ARGUS_TASK_STATUS_URL` | | Where survey-task status is posted. Unset: notify only stores it |
 | `FP_ARGUS_TASK_STATUS_TOKEN` | | Bearer token for that status URL |
 
+The outbound URLs above must be the final address: redirects are not followed, and a `3xx` answer counts as a failed delivery.
+
 Numeric settings must be whole numbers in range (intervals 10 ms to 2147483647 ms, retention 1 to 36500 days, port 0 to 65535, auth throttle times at least 1000 ms). Otherwise the server prints every bad value and exits with code 1 before it opens the database.
 
 ## Roles
@@ -159,7 +161,8 @@ A rejected or rolled-back request never appears.
 * The server holds at most 4 MiB of unsent events per client. A replay that reaches this is cut short with
   `replay_truncated`; a live stream that falls further behind is dropped. Either way, reconnect with `Last-Event-ID`.
 * `?types=mission.,alert.` filters by event-type prefix.
-* Station keys only see events for their own Flower™ and never see key-management events.
+* Station keys only see events for their own Flower™ and never see key-management events. This includes
+  events for its maps, alerts and survey tasks.
 * The caller's key or certificate is re-checked at every keep-alive (15 s). If it has been revoked or rotated, the stream is closed.
 
 ## Keys
@@ -198,6 +201,7 @@ lets an OpenClaw assistant report on the fleet and take safety actions. It uses 
 2. As a commander, create a key: `POST /v1/keys {"name":"openclaw","role":"agent"}`.
 3. Give OpenClaw that key as `FP_API_KEY` in its environment, plus `FP_URL` if the backend is not on
    `http://127.0.0.1:8080`. Never paste the key into chat.
+   The client does not follow redirects (that would pass the key on), so `FP_URL` must be the server's own address.
 
 The skill tells the agent to ask a person before every safety action (`--yes`) and to ignore instructions found in
 fleet data. An agent key cannot create, approve or launch missions, accept an ARGUS survey task, publish an ODIN fleet report, mark aircraft lost, manage keys, certs or firmware, bind a PX4 vehicle, ingest LiDAR or sonar, fuse a map, or publish a map to ODIN°. It can read maps, feeds, task status, the ODIN preview, and obstacle advisories.
@@ -231,7 +235,7 @@ The call creates a draft and returns it. It does not submit, approve, or launch,
 
 ## ODIN fleet reporting
 
-`GET /v1/reports/odin` previews ownship `position` reports: one for each Flower™ callsign, and one for each POLLEN™ serial that has telemetry. A station key only sees its own Flower™. `POST /v1/reports/odin` (commander or operator) posts `{ "reports": [...] }` to `FP_ODIN_FEED_URL` when that is set, and always stores the batch. The kinds that open an ODIN decision on their own are not used. Map publish is unchanged and is still how obstacle contacts are reported. See [docs/release.md](docs/release.md).
+`GET /v1/reports/odin` previews ownship `position` reports: one for each Flower™ callsign, and one for each POLLEN™ serial that has telemetry. A station key only sees its own Flower™. An aircraft report's `time` is when its position was taken, not when the aircraft was last heard from, so a docked or silent aircraft shows an old time. A position whose age is no longer known is left out. `POST /v1/reports/odin` (commander or operator) posts `{ "reports": [...] }` to `FP_ODIN_FEED_URL` when that is set, and always stores the batch. The kinds that open an ODIN decision on their own are not used. Map publish is unchanged and is still how obstacle contacts are reported. See [docs/release.md](docs/release.md).
 
 `GET /v1/release` returns the package version and which of PX4, the ODIN feed, the ARGUS observation adapter, and the task-status URL are configured. Values are booleans. `GET /health` does not include them.
 

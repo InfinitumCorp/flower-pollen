@@ -39,6 +39,8 @@ const SCAN_CAP = 600;
 export const MAX_FRAME_VOXELS = 1_500_000;
 /** A map holding this many voxels takes no more LiDAR frames: a wide frame can load all of them. */
 export const MAX_MAP_VOXELS = 2_000_000;
+/** Most cells one fuse may fill when the source map is coarser than the destination. */
+export const MAX_FUSE_CELLS = 500_000;
 
 export interface MapPose extends Pose {}
 
@@ -420,6 +422,43 @@ export function latestAdvisory(db: DB, mapId: string, aircraftId: string): Avoid
   return r ? JSON.parse(r.advisory_json) as AvoidanceAdvisory : null;
 }
 
+type FuseCell = { cell: [number, number, number]; logOdds: number };
+
+/**
+ * Destination cells for the source's occupied voxels, `delta` being the source origin in destination
+ * metres. A voxel no larger than a destination cell goes to the cell under its centre. A larger one
+ * fills every cell it overlaps, so fusing into a finer map never shrinks an obstacle.
+ */
+function fuseCells(source: OccupancyOctree, grid: OccupancyOctree, delta: Vec3): FuseCell[] {
+  const voxels = source.occupiedLeaves();
+  if (source.resolution <= grid.resolution) {
+    return voxels.map((v) => ({ cell: grid.indexAt(add(source.center(v.ix, v.iy, v.iz), delta)), logOdds: v.logOdds }));
+  }
+  // The tolerance keeps rounding error from adding a row of cells on a shared face.
+  const EPS = 1e-6;
+  const span = (index: number, offset: number) => {
+    const lo = index * source.resolution + offset;
+    return [Math.floor(lo / grid.resolution + EPS), Math.ceil((lo + source.resolution) / grid.resolution - EPS) - 1];
+  };
+  const boxes = voxels.map((v) => ({ x: span(v.ix, delta.x), y: span(v.iy, delta.y), z: span(v.iz, delta.z), logOdds: v.logOdds }));
+  const size = ([lo, hi]: number[]) => hi - lo + 1;
+  if (boxes.reduce((n, b) => n + size(b.x) * size(b.y) * size(b.z), 0) > MAX_FUSE_CELLS) {
+    throw badRequest(`fuse would fill more than ${MAX_FUSE_CELLS} cells: use a destination map with a coarser resolution`);
+  }
+  const cells = new Map<string, FuseCell>();
+  for (const b of boxes) {
+    for (let x = b.x[0]; x <= b.x[1]; x++) {
+      for (let y = b.y[0]; y <= b.y[1]; y++) {
+        for (let z = b.z[0]; z <= b.z[1]; z++) {
+          const key = `${x},${y},${z}`;
+          if (b.logOdds > (cells.get(key)?.logOdds ?? -Infinity)) cells.set(key, { cell: [x, y, z], logOdds: b.logOdds });
+        }
+      }
+    }
+  }
+  return [...cells.values()];
+}
+
 export function fuseMaps(db: DB, p: Principal, destId: string, sourceId: string) {
   return tx(db, () => {
     if (destId === sourceId) throw badRequest('cannot fuse a map into itself');
@@ -429,11 +468,7 @@ export function fuseMaps(db: DB, p: Principal, destId: string, sourceId: string)
     if (p.role === 'station') scopeMap(p, source);
     const srcTree = loadOccupied(db, sourceId, source.resolution_m);
     const delta = llhDeltaEnu(originOf(dest), originOf(source));
-    const grid = new OccupancyOctree(dest.resolution_m);
-    const incoming = srcTree.occupiedLeaves().map((v) => ({
-      cell: grid.indexAt(add(srcTree.center(v.ix, v.iy, v.iz), delta)),
-      logOdds: v.logOdds,
-    }));
+    const incoming = fuseCells(srcTree, new OccupancyOctree(dest.resolution_m), delta);
     const dstTree = loadBox(db, destId, dest.resolution_m, incoming.map((v) => v.cell));
     for (const v of incoming) dstTree.mergeVoxel(...v.cell, v.logOdds);
     const merged = incoming.length;

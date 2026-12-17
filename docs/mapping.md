@@ -61,7 +61,7 @@ The advisory is labelled `advisoryOnly`. A `stop` or landing `abort` raises one 
 
 ### Fusion
 
-`POST /v1/maps/:id/fuse` copies occupied cells from another map into this one, shifting by the origin difference. Occupied evidence is never cleared by the other map. Free space is not copied, so a second aircraft cannot erase a wall.
+`POST /v1/maps/:id/fuse` copies occupied cells from another map into this one, shifting by the origin difference. Occupied evidence is never cleared by the other map. Free space is not copied, so a second aircraft cannot erase a wall. A source voxel larger than the destination's fills every destination cell it overlaps, so an obstacle never shrinks in a finer map. A fuse that would fill more than 500,000 cells this way is refused with `400`; fuse into a coarser map instead.
 
 ## HTTP
 
