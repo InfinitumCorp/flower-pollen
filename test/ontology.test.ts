@@ -146,4 +146,8 @@ test("OntologyRegistry: action types and validation", () => {
       targetObjectType: "UnknownObject",
     });
   }, /Target object type UnknownObject not found in registry/);
+
+  const { policyCheck: _drop, ...unguarded } = action;
+  assert.throws(() => registry.registerActionType(unguarded), /would remove the guard/);
+  assert.strictEqual(registry.getActionType("RecallAircraft")?.policyCheck, "commander-role-required");
 });

@@ -606,6 +606,10 @@ export class OntologyRegistry {
       throw new Error(`Target object type ${validated.targetObjectType} not found in registry`);
     }
 
+    if (!validated.policyCheck && this.getActionType(validated.name)?.policyCheck) {
+      throw new OntologyValidationError(`Action ${validated.name} has a policy check; re-registering it without one would remove the guard`);
+    }
+
     this.db.prepare(`INSERT OR REPLACE INTO ontology_actions 
       (name, target_object_type, parameters, preconditions, policy_check) 
       VALUES (?, ?, ?, ?, ?)`).run(
