@@ -205,6 +205,10 @@ export function missionItemIntPayload(item: {
   altM: number;
   targetSystem: number;
 }): Buffer {
+  // DataView.setInt32/setFloat32 coerce NaN to 0, which would silently plan a waypoint at 0,0 (null island).
+  if (!Number.isFinite(item.lat) || Math.abs(item.lat) > 90) throw new RangeError('mission item lat must be a finite number within ±90');
+  if (!Number.isFinite(item.lon) || Math.abs(item.lon) > 180) throw new RangeError('mission item lon must be a finite number within ±180');
+  if (!Number.isFinite(item.altM)) throw new RangeError('mission item altM must be finite');
   const buf = Buffer.alloc(37);
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   view.setFloat32(0, 0, true); // hold time
