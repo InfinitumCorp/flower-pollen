@@ -393,6 +393,11 @@ export class OntologyRegistry {
     }
 
     const prior = this.getLinkType(validated.name);
+    if (!prior || prior.sourceType !== validated.sourceType || prior.targetType !== validated.targetType) {
+      for (const t of [validated.sourceType, validated.targetType]) {
+        if (this.getObjectType(t)?.deprecation.deprecated) throw new OntologyValidationError(`Link type ${validated.name} targets deprecated object type ${t}; new link types are refused`);
+      }
+    }
     if (prior) {
       const used = this.db.prepare("SELECT COUNT(*) AS n FROM ontology_link_instances WHERE link_name = ?").get(validated.name) as { n: number | bigint };
       if (Number(used.n) > 0) {

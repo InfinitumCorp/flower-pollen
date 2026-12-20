@@ -194,3 +194,13 @@ test("linkObjects refuses new links once an endpoint type is deprecated", () => 
   r.registerObjectType({ ...aircraft, schemaVersion: 2, deprecation: { deprecated: true, message: "retired" } });
   assert.throws(() => r.linkObjects("station_aircraft", "s1", "a1"), /Object type Aircraft is deprecated/);
 });
+
+test("registerLinkType refuses new link types on deprecated object types but allows description edits", () => {
+  const r = seeded();
+  r.registerObjectType({ ...aircraft, schemaVersion: 2, deprecation: { deprecated: true, message: "retired" } });
+  assert.throws(
+    () => r.registerLinkType({ name: "station_fleet", sourceType: "Station", targetType: "Aircraft", cardinality: "one-to-many" }),
+    /deprecated object type Aircraft/,
+  );
+  r.registerLinkType({ name: "station_aircraft", sourceType: "Station", targetType: "Aircraft", cardinality: "one-to-many", description: "edited" });
+});
