@@ -599,6 +599,9 @@ export class OntologyRegistry {
 
   addLineageEdge(edge: LineageEdge): void {
     const validated = LineageEdgeSchema.parse(edge);
+    const dup = this.db.prepare("SELECT 1 FROM ontology_lineage WHERE source = ? AND target = ? AND transformation = ? AND timestamp = ?")
+      .get(validated.source, validated.target, validated.transformation, validated.timestamp);
+    if (dup) return; // idempotent: a retried identical edge must not duplicate lineage
     this.db.prepare(`INSERT INTO ontology_lineage 
       (source, target, transformation, timestamp) 
       VALUES (?, ?, ?, ?)`).run(

@@ -224,3 +224,12 @@ test("OntologyRegistry: lineage edges with unparseable timestamps are refused", 
   assert.throws(() => registry.addLineageEdge({ source: "a", target: "b", transformation: "t", timestamp: "not-a-date" }));
   assert.deepEqual(registry.getImpactAnalysis("a"), []);
 });
+
+test("OntologyRegistry: re-adding an identical lineage edge is idempotent", () => {
+  const registry = new OntologyRegistry();
+  const edge = { source: "a", target: "b", transformation: "t", timestamp: new Date().toISOString() };
+  registry.addLineageEdge(edge);
+  registry.addLineageEdge(edge);
+  const rows = (registry as any).db.prepare("SELECT COUNT(*) AS n FROM ontology_lineage").get() as { n: number };
+  assert.equal(rows.n, 1);
+});
