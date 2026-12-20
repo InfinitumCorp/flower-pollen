@@ -314,6 +314,10 @@ export class OntologyRegistry {
     if (!Object.hasOwn(validated.properties, validated.primaryKey)) {
       throw new OntologyValidationError(`Object type ${validated.name} primary key ${validated.primaryKey} is not a declared property`);
     }
+    const pkType = validated.properties[validated.primaryKey].type;
+    if (pkType !== "string" && pkType !== "number") {
+      throw new OntologyValidationError(`Object type ${validated.name} primary key ${validated.primaryKey} must be a string or number property, not ${pkType}`);
+    }
     const existing = this.db.prepare("SELECT schema_version, primary_key FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number; primary_key: string } | undefined;
     
     if (existing) {

@@ -233,3 +233,18 @@ test("OntologyRegistry: re-adding an identical lineage edge is idempotent", () =
   const rows = (registry as any).db.prepare("SELECT COUNT(*) AS n FROM ontology_lineage").get() as { n: number };
   assert.equal(rows.n, 1);
 });
+
+test("OntologyRegistry: refuses primary keys that cannot hold a string or number", () => {
+  const registry = new OntologyRegistry();
+  for (const type of ["boolean", "object", "array"] as const) {
+    assert.throws(() => registry.registerObjectType({
+      name: "Bad",
+      primaryKey: "id",
+      properties: { id: { name: "id", type, required: true } },
+      schemaVersion: 1,
+      metadata: {},
+      deprecation: { deprecated: false },
+    }), /must be a string or number property/);
+  }
+  assert.strictEqual(registry.getObjectType("Bad"), undefined);
+});
