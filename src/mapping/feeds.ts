@@ -98,7 +98,7 @@ export function clusterOccupied(voxels: Array<Voxel & { center: Vec3 }>, cellM: 
       voxels: g.n,
     }))
     .sort((a, b) => b.logOdds - a.logOdds || b.voxels - a.voxels)
-    .slice(0, limit);
+    .slice(0, Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0);
 }
 
 const clip = (s: string) => s.length <= DETAIL_MAX ? s : s.slice(0, DETAIL_MAX);
