@@ -55,6 +55,7 @@ export const listStations = (db: DB) => all(db, 'SELECT * FROM stations ORDER BY
 
 /** Heartbeats update liveness every time but only reach the ledger when status or firmware changes. */
 export function stationHeartbeat(db: DB, actor: string, id: string, status: 'online' | 'degraded', firmware?: string) {
+  if (status !== 'online' && status !== 'degraded') throw badRequest("status must be 'online' or 'degraded'");
   return tx(db, () => {
     const prev = getStationRow(db, id);
     run(db, 'UPDATE stations SET status = ?, firmware = COALESCE(?, firmware), last_seen_at = ? WHERE id = ?',
@@ -124,6 +125,7 @@ function assertBayFree(db: DB, stationId: string, bay: number, exceptAircraft?: 
 }
 
 export function registerAircraft(db: DB, actor: string, input: { serial: string; stationId: string; bay: number; firmware?: string }) {
+  if (typeof input.serial !== 'string' || input.serial.trim() === '' || input.serial.length > 128) throw badRequest('serial must be a non-empty string of at most 128 characters');
   return tx(db, () => {
     if (one(db, 'SELECT 1 FROM aircraft WHERE serial = ?', input.serial)) throw conflict('serial already registered');
     assertBayFree(db, input.stationId, input.bay);

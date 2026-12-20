@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
-import { createStation, recordCapture } from '../src/domain/fleet.ts';
+import { createStation, recordCapture, registerAircraft, stationHeartbeat } from '../src/domain/fleet.ts';
 
 test('createStation rejects impossible coordinates and bay counts', () => {
   const db = openDb();
@@ -18,4 +18,14 @@ test('recordCapture rejects invalid byte counts before touching the db', () => {
   for (const bytes of [-1, 1.5, Number.NaN, Infinity, 2 ** 60]) {
     assert.throws(() => recordCapture(db, 'x', { ...input, bytes }), /bytes must be/);
   }
+});
+
+test('registerAircraft rejects blank serials and stationHeartbeat rejects bad status', () => {
+  const db = openDb();
+  const st = createStation(db, 'x', { callsign: 'S2', kind: 'fixed', lat: 0, lon: 0, bayCount: 2 });
+  for (const serial of ['', '   ', 'x'.repeat(129)]) {
+    assert.throws(() => registerAircraft(db, 'x', { serial, stationId: st.id, bay: 0 }), /serial must be/);
+  }
+  assert.throws(() => stationHeartbeat(db, 'x', st.id, 'offline' as never), /status must be/);
+  assert.ok(registerAircraft(db, 'x', { serial: 'A1', stationId: st.id, bay: 0 }));
 });
