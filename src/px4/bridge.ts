@@ -226,7 +226,9 @@ export async function startPx4Bridge(db: DB, opts: BridgeOptions): Promise<Px4Br
         if (battery != null && battery >= 0 && battery <= 100) vehicle.batteryPct = battery;
       } else if (frame.messageId === MSG.GLOBAL_POSITION_INT) {
         const pos = readGlobalPosition(frame.payload);
-        if (pos && pos.lat >= -90 && pos.lat <= 90 && pos.lon >= -180 && pos.lon <= 180) {
+        if (pos && pos.lat >= -90 && pos.lat <= 90 && pos.lon >= -180 && pos.lon <= 180
+          // Same bounds as the HTTP telemetry schema: INT32_MAX ("unknown") would decode to ~2.1e6 m.
+          && pos.relativeAltM >= -100 && pos.relativeAltM <= 10_000) {
           vehicle.position = { lat: pos.lat, lon: pos.lon, altM: pos.relativeAltM };
           ingestPosition(vehicle);
         }

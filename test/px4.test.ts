@@ -341,6 +341,10 @@ test('swarm bridge flies only verified commands, and only the addressed vehicles
     fakeA.setPosition(0.006, 0.005, 0);
     await new Promise((r) => setTimeout(r, 80));
     assert.equal((await call('op', 'GET', `/v1/aircraft/${a}`)).body.state, 'launching', 'bench GPS must not count as airborne');
+    fakeA.setPosition(0.006, 0.005, 2_000_000);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal((await call('op', 'GET', `/v1/aircraft/${a}`)).body.state, 'launching', 'an out-of-range altitude must not count as a climb');
+    assert.equal(one(db, 'SELECT COUNT(*) AS n FROM telemetry WHERE alt_m > 10000')!.n, 0);
     fakeA.setPosition(0.006, 0.005, 12);
     fakeB.setPosition(0.007, 0.005, 12);
     await waitFor('airborne', () => (one(db, 'SELECT state FROM aircraft WHERE id = ?', a)!.state === 'airborne')
