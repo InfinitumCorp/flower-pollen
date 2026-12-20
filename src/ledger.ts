@@ -34,6 +34,8 @@ export function verify(db: DB): { ok: true; entries: number; head: string } | { 
 export function list(db: DB, afterSeq = 0, limit = 100) {
   // SQLite treats a negative LIMIT as "no limit"; safeLimit clamps it (non-finite becomes 0 rows).
   limit = safeLimit(limit);
+  // A NaN cursor binds as NULL, so `seq > NULL` would silently return an empty page; fail loudly instead.
+  if (!Number.isFinite(afterSeq)) throw new RangeError('afterSeq must be a finite number');
   return all(db, 'SELECT * FROM ledger WHERE seq > ? ORDER BY seq LIMIT ?', afterSeq, limit).map((r) => ({
     seq: r.seq,
     ts: r.ts,

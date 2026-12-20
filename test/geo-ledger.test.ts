@@ -154,3 +154,11 @@ test('centroid averages vertices and refuses an empty ring instead of returning 
   assert.deepEqual(centroid([[0, 0], [2, 0], [2, 4], [0, 4]]), [1, 2]);
   assert.throws(() => centroid([]), RangeError);
 });
+
+test('ledger list rejects a non-finite afterSeq instead of silently returning nothing', () => {
+  const db = openDb();
+  tx(db, () => record(db, 'a', 't', { n: 1 }));
+  assert.throws(() => list(db, NaN), RangeError);
+  assert.throws(() => list(db, Infinity), RangeError);
+  assert.equal(list(db, 0).length, 1);
+});
