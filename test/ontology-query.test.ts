@@ -197,3 +197,14 @@ test("getNeighbors refuses an unknown link type instead of silently returning no
   const r = fleet();
   assert.throws(() => r.getNeighbors("Station", "s1", { link: "no_such_link" }), /not found/);
 });
+
+test("registry lookups treat non-string names as not found instead of throwing driver errors", () => {
+  const r = fleet();
+  for (const bad of [undefined, null, 5, {}, ["Station"]] as unknown[]) {
+    assert.strictEqual(r.getObjectType(bad as string), undefined);
+    assert.strictEqual(r.getLinkType(bad as string), undefined);
+    assert.strictEqual(r.getMetric(bad as string), undefined);
+    assert.strictEqual(r.getActionType(bad as string), undefined);
+    assert.strictEqual(r.getObject(bad as string, "s1"), undefined);
+  }
+});

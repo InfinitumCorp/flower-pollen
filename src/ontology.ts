@@ -375,6 +375,7 @@ export class OntologyRegistry {
   }
 
   getObjectType(name: string): ObjectType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_objects WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -432,6 +433,7 @@ export class OntologyRegistry {
   }
 
   getLinkType(name: string): LinkType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_links WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -488,6 +490,7 @@ export class OntologyRegistry {
   }
 
   getMetric(name: string): MetricDefinition | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_metrics WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     const out: MetricDefinition = {
@@ -666,6 +669,7 @@ export class OntologyRegistry {
   }
 
   getActionType(name: string): ActionType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_actions WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -694,6 +698,7 @@ export class OntologyRegistry {
 
   getObject(typeName: string, id: string): ObjectValues | undefined {
     if (typeof id !== "string") throw new OntologyValidationError("object id must be a string");
+    if (typeof typeName !== "string") return undefined;
     const row = this.db.prepare("SELECT properties FROM ontology_instances WHERE object_type = ? AND instance_id = ?").get(typeName, id) as { properties: string } | undefined;
     return row ? JSON.parse(row.properties) : undefined;
   }
