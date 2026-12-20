@@ -1,0 +1,17 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../src/db.ts';
+import { attestFirmware, recordCapture, reportFirmwareInstall, listFirmware } from '../src/domain/fleet.ts';
+
+const bad = ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), '0'.repeat(63)];
+
+test('non-HTTP callers cannot store malformed sha256 values', () => {
+  const db = openDb();
+  for (const sha256 of bad) {
+    assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: '1', sha256 }), /sha256 must be/);
+    assert.throws(() => reportFirmwareInstall(db, 'x', 'a', '1', sha256), /sha256 must be/);
+    assert.throws(() => recordCapture(db, 'x', { aircraftId: 'a', stationId: 's', uri: 'u', sha256, bytes: 1 }), /sha256 must be/);
+  }
+  assert.equal(listFirmware(db).length, 0);
+  assert.ok(attestFirmware(db, 'x', { target: 'station', version: '1', sha256: 'a'.repeat(64) }));
+});

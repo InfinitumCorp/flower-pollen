@@ -25,6 +25,11 @@ export const stationView = (r: Row) => ({
   createdAt: r.created_at,
 });
 
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const assertSha256 = (v: unknown) => {
+  if (typeof v !== 'string' || !SHA256_RE.test(v)) throw badRequest('sha256 must be 64 lowercase hex characters');
+};
+
 export function createStation(db: DB, actor: string, input: StationInput) {
   if (!Number.isFinite(input.lat) || input.lat < -90 || input.lat > 90) throw badRequest('lat must be between -90 and 90');
   if (!Number.isFinite(input.lon) || input.lon < -180 || input.lon > 180) throw badRequest('lon must be between -180 and 180');
@@ -276,6 +281,7 @@ export function acknowledgeAlert(db: DB, actor: string, id: number) {
 // ---------- Firmware attestation & data offload ----------
 
 export function attestFirmware(db: DB, actor: string, input: { target: 'station' | 'aircraft'; version: string; sha256: string }) {
+  assertSha256(input.sha256);
   return tx(db, () => {
     if (one(db, 'SELECT 1 FROM firmware_releases WHERE target = ? AND version = ?', input.target, input.version)) {
       throw conflict('release already attested');
@@ -295,6 +301,7 @@ export const listFirmware = (db: DB) =>
 
 /** Station reports an installed firmware image; it must match an attested release hash. */
 export function reportFirmwareInstall(db: DB, actor: string, aircraftId: string, version: string, sha256: string) {
+  assertSha256(sha256);
   // Quarantine must be committed even though the request fails, so the error is thrown after the transaction.
   const result = tx(db, () => {
     const a = getAircraftRow(db, aircraftId);
@@ -334,6 +341,7 @@ function assertFlewMission(db: DB, aircraftId: string, missionId: string) {
 export function recordCapture(db: DB, actor: string, input: { aircraftId: string; stationId: string; missionId?: string;
   uri: string; sha256: string; bytes: number }) {
   if (!Number.isSafeInteger(input.bytes) || input.bytes < 0) throw badRequest('bytes must be a non-negative integer');
+  assertSha256(input.sha256);
   return tx(db, () => {
     getAircraftRow(db, input.aircraftId);
     getStationRow(db, input.stationId);
