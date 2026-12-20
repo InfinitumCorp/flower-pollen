@@ -157,9 +157,16 @@ export function setMaintenance(db: DB, p: { role: string }, actor: string, id: s
   });
 }
 
+/** Same 0-100 bound as the HTTP schema, so other callers cannot store an impossible percentage. */
+function assertPct(name: string, v: number) {
+  if (!Number.isFinite(v) || v < 0 || v > 100) throw badRequest(`${name} must be between 0 and 100`);
+}
+
 /** Station-reported status for a docked aircraft (battery, health, charge state). */
 export function reportDockedStatus(db: DB, actor: string, id: string,
   input: { batteryPct: number; healthPct?: number; state?: 'charging' | 'ready' | 'docked' }) {
+  assertPct('batteryPct', input.batteryPct);
+  if (input.healthPct !== undefined) assertPct('healthPct', input.healthPct);
   return tx(db, () => {
     const a = getAircraftRow(db, id);
     if (!['docked', 'charging', 'ready'].includes(a.state)) throw conflict(`aircraft is ${a.state}, not docked`);
@@ -176,6 +183,7 @@ export function reportDockedStatus(db: DB, actor: string, id: string,
  */
 export function dockAircraft(db: DB, actor: string, id: string, input: { stationId: string; bay: number; batteryPct: number },
   onDocked?: (missionId: string) => void) {
+  assertPct('batteryPct', input.batteryPct);
   return tx(db, () => {
     const a = getAircraftRow(db, id);
     if (![...FLIGHT_STATES, 'lost'].includes(a.state)) throw conflict(`aircraft is ${a.state}; only flying or lost aircraft can dock`);
