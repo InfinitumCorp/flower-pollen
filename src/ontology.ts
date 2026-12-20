@@ -729,6 +729,7 @@ export class OntologyRegistry {
 
   /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
   getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
+    if (typeof id !== "string") throw new OntologyValidationError("object id must be a string");
     const direction = opts.direction ?? "both";
     if (direction !== "out" && direction !== "in" && direction !== "both") {
       throw new OntologyValidationError('direction must be "out", "in" or "both"');

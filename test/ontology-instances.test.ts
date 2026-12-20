@@ -222,3 +222,9 @@ test("object and link ids must be strings", () => {
   assert.throws(() => r.linkObjects("x", 1 as unknown as string, "b"), /must be strings/);
   assert.throws(() => r.unlinkObjects("x", "a", null as unknown as string), /must be strings/);
 });
+
+test("getNeighbors refuses non-string ids", () => {
+  const r = new OntologyRegistry();
+  assert.throws(() => r.getNeighbors("Station", 5 as unknown as string), /id must be a string/);
+  r.close();
+});
