@@ -97,6 +97,10 @@ export function coverageCells(area: Ring, noGo: Ring[], cellSizeM: number): { re
 
 /** Validates a ring: ≥3 distinct vertices, valid coordinates, non-zero area. Returns it open (unclosed). */
 export function normalizeRing(ring: Ring): Ring {
+  if (!Array.isArray(ring)) throw new RangeError('polygon must be an array of vertices');
+  if (!ring.every((p) => Array.isArray(p) && p.length >= 2 && typeof p[0] === 'number' && typeof p[1] === 'number')) {
+    throw new RangeError('invalid coordinate');
+  }
   const open = ring.length > 1 && ring[0][0] === ring.at(-1)![0] && ring[0][1] === ring.at(-1)![1] ? ring.slice(0, -1) : ring;
   if (open.length < 3) throw new RangeError('polygon needs at least 3 vertices');
   for (const [lon, lat] of open) {

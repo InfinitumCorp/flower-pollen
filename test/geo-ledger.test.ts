@@ -68,3 +68,9 @@ test('ledger is hash-chained, append-only and detects tampering', () => {
   db.exec(`UPDATE ledger SET payload = '{"n":9}' WHERE seq = 1`);
   assert.deepEqual(verify(db), { ok: false, brokenAt: 1 });
 });
+
+test('normalizeRing rejects malformed rings with RangeError instead of TypeError', () => {
+  for (const bad of [null, 'abc', [null, [0, 0], [1, 1]], [['1', '2'], [0, 0], [1, 1]], [[0], [1, 1], [2, 2]]]) {
+    assert.throws(() => normalizeRing(bad as never), RangeError);
+  }
+});
