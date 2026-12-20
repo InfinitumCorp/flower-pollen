@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isValidCell, getResolution } from 'h3-js';
 import { areaM2, coverageCells, h3ResolutionFor, haversineM, normalizeRing, pointInRing, type Ring } from '../src/geo.ts';
 import { openDb, tx } from '../src/db.ts';
-import { record, verify } from '../src/ledger.ts';
+import { GENESIS, list, record, verify } from '../src/ledger.ts';
 
 // ~1 km square near 0,0
 const square: Ring = [[0, 0], [0.009, 0], [0.009, 0.009], [0, 0.009]];
@@ -122,4 +122,20 @@ test('haversineM is finite for antipodal points', () => {
     assert.ok(Number.isFinite(haversineM([0, 0], b)));
   }
   assert.ok(Math.abs(haversineM([0, 0], [180, 0]) - Math.PI * 6_371_000) < 1);
+});
+
+test('ledger list pages by seq, round-trips payloads and links entries; empty ledger verifies', () => {
+  const db = openDb();
+  assert.deepEqual(verify(db), { ok: true, entries: 0, head: GENESIS });
+  tx(db, () => { for (let n = 1; n <= 3; n++) record(db, 'a', 't', { n }); });
+  const all3 = list(db);
+  assert.deepEqual(all3.map((e) => e.seq), [1, 2, 3]);
+  assert.equal(all3[0].prevHash, GENESIS);
+  assert.equal(all3[1].prevHash, all3[0].hash);
+  assert.deepEqual(list(db, 1, 1).map((e) => e.payload), [{ n: 2 }]);
+  assert.deepEqual(list(db, 3), []);
+  // Deleting a middle entry (triggers bypassed) breaks the chain at the next entry.
+  db.exec('DROP TRIGGER ledger_no_delete');
+  db.exec('DELETE FROM ledger WHERE seq = 2');
+  assert.deepEqual(verify(db), { ok: false, brokenAt: 3 });
 });
