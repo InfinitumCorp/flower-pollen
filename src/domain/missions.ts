@@ -379,8 +379,15 @@ export function ingestTelemetry(db: DB, p: Principal, points: TelemetryPoint[]) 
       }
 
       const received = now();
-      // One format for every row, so that history sorts and prunes by time.
-      const ts = pt.ts ? new Date(pt.ts).toISOString() : received;
+      // One format for every row, so that history sorts and prunes by time. An unparseable ts or a
+      // non-finite coordinate rejects this point only; toISOString() would otherwise throw and roll
+      // back the whole batch (including valid points from other aircraft).
+      const parsedTs = pt.ts ? new Date(pt.ts) : null;
+      if ((parsedTs && Number.isNaN(parsedTs.getTime()))
+        || ![pt.lat, pt.lon, pt.altM, pt.batteryPct].every(Number.isFinite)) {
+        rejected.push({ aircraftId: pt.aircraftId, reason: 'invalid telemetry values' }); continue;
+      }
+      const ts = parsedTs ? parsedTs.toISOString() : received;
       ins.run(a.id, a.mission_id, ts, pt.lat, pt.lon, pt.altM, pt.batteryPct);
       // A link that reconnects may replay buffered points. They go into the history and the checks below,
       // but must not move the current position back. Capped at receipt: a fast clock cannot freeze it.

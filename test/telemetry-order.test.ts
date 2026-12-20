@@ -5,9 +5,11 @@ import { openDb, tx } from '../src/db.ts';
 import { buildApp } from '../src/app.ts';
 import { createApiKey } from '../src/auth.ts';
 import { loadOrCreateSigner } from '../src/commands.ts';
+import { ingestTelemetry } from '../src/domain/missions.ts';
 
 const area = [[0.001, 0], [0.01, 0], [0.01, 0.009], [0.001, 0.009]];
 let app: FastifyInstance;
+let testDb: ReturnType<typeof openDb>;
 const keys: Record<string, string> = {};
 let stations = 0;
 
@@ -40,7 +42,7 @@ async function launched() {
 }
 
 before(async () => {
-  const db = openDb();
+  const db = testDb = openDb();
   app = buildApp(db, { signer: loadOrCreateSigner(), odin: {} });
   tx(db, () => {
     keys.cmd = createApiKey(db, 'test', 'alpha', 'commander').key;
@@ -74,4 +76,15 @@ test('an old point with a low battery still sends the aircraft home', async () =
   await f.send(5, 0.006, 40);
   await f.send(60, 0.002, 10);
   assert.equal((await f.view()).state, 'returning');
+});
+
+test('a point with an unparseable timestamp is rejected without rolling back the rest of the batch', async () => {
+  const f = await launched();
+  const id = (await f.view()).id;
+  const good = { aircraftId: id, lat: 0.004, lon: 0.006, altM: 50, batteryPct: 80 };
+  const res = ingestTelemetry(testDb, { role: 'commander', name: 'test' } as any,
+    [{ ...good, ts: 'not a date' }, { ...good, lat: Number.NaN }, good]);
+  assert.equal(res.accepted, 1);
+  assert.deepEqual(res.rejected.map((r) => r.reason), ['invalid telemetry values', 'invalid telemetry values']);
+  assert.equal((await f.track()).length, 1);
 });
