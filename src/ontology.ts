@@ -619,8 +619,12 @@ export class OntologyRegistry {
 
   registerActionType(action: ActionType): void {
     const validated = ActionTypeSchema.parse(action);
-    if (!this.getObjectType(validated.targetObjectType)) {
+    const target = this.getObjectType(validated.targetObjectType);
+    if (!target) {
       throw new Error(`Target object type ${validated.targetObjectType} not found in registry`);
+    }
+    if (target.deprecation?.deprecated) {
+      throw new OntologyValidationError(`Action ${validated.name} targets deprecated object type ${target.name}; writes to it are refused`);
     }
 
     if (!validated.policyCheck && this.getActionType(validated.name)?.policyCheck) {

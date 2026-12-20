@@ -192,3 +192,20 @@ test("OntologyRegistry: action types and validation", () => {
   assert.throws(() => registry.registerActionType(unguarded), /would remove the guard/);
   assert.strictEqual(registry.getActionType("RecallAircraft")?.policyCheck, "commander-role-required");
 });
+
+test("registerActionType refuses to target a deprecated object type", () => {
+  const registry = new OntologyRegistry();
+  registry.registerObjectType({
+    name: "Legacy",
+    primaryKey: "id",
+    properties: { id: { name: "id", type: "string", required: true } },
+    schemaVersion: 1,
+    metadata: {},
+    deprecation: { deprecated: true, message: "use Modern" },
+  });
+  assert.throws(
+    () => registry.registerActionType({ name: "TouchLegacy", targetObjectType: "Legacy", parameters: {}, preconditions: [] }),
+    /deprecated object type Legacy/,
+  );
+  assert.strictEqual(registry.getActionType("TouchLegacy"), undefined);
+});
