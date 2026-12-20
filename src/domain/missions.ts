@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type DB, type Row, all, one, run, now, tx } from '../db.ts';
+import { type DB, type Row, all, one, run, now, safeLimit, tx } from '../db.ts';
 import { record } from '../ledger.ts';
 import { COMMAND_TTL_S, issueCommand, type CommandBody } from '../commands.ts';
 import { type Principal, actorOf, originalKeyId, requireStationScope } from '../auth.ts';
@@ -154,7 +154,7 @@ export function launchMission(db: DB, p: Principal, id: string) {
 
     const picks = all(db, `SELECT id FROM aircraft WHERE station_id = ? AND state = 'ready' AND quarantined = 0 AND battery_pct >= ? AND health_pct >= ?
                            ORDER BY battery_pct DESC, cycle_count ASC LIMIT ?`,
-      r.station_id, LAUNCH_MIN_BATTERY, INSPECT_BELOW_HEALTH, r.requested_aircraft);
+      r.station_id, LAUNCH_MIN_BATTERY, INSPECT_BELOW_HEALTH, safeLimit(r.requested_aircraft));
     if (picks.length === 0) throw conflict('no launch-ready aircraft at station');
 
     const actor = actorOf(p);
