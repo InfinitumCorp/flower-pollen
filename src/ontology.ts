@@ -748,6 +748,7 @@ export class OntologyRegistry {
   private filterClauses(type: ObjectType, where: PropertyFilter[], problems: string[], clauses: string[], params: (string | number | null)[]): void {
     if (!Array.isArray(where)) { problems.push("where must be an array of filters"); return; }
     for (const f of where) {
+      if (f === null || typeof f !== "object") { problems.push("each filter must be an object"); continue; }
       const def = Object.hasOwn(type.properties, f.property) ? type.properties[f.property] : undefined;
       if (!def) { problems.push(`${f.property} is not a property of ${type.name}`); continue; }
       const scalarOk = (v: unknown) => ["string", "number", "boolean"].includes(def.type) && matchesType(v, def.type);

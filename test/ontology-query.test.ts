@@ -159,3 +159,10 @@ test("searchObjects refuses an unknown orderBy direction instead of silently asc
   );
   assert.doesNotThrow(() => r.searchObjects("Aircraft", { orderBy: { property: "battery", direction: "desc" } }));
 });
+
+test("searchObjects refuses non-object filter entries instead of throwing TypeError", () => {
+  const r = fleet();
+  for (const bad of [null, 5, "battery"]) {
+    assert.throws(() => r.searchObjects("Aircraft", { where: [bad as any] }), OntologyValidationError);
+  }
+});
