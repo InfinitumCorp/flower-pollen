@@ -49,3 +49,20 @@ test('nested tx publishes only once the outer transaction commits', () => {
     off();
   }
 });
+
+test('unsubscribing stops delivery, is idempotent and leaves other subscribers intact', () => {
+  const db = openDb();
+  const a = collect();
+  const b = collect();
+  try {
+    record(db, 'a', 'x.first', {});
+    a.off();
+    a.off(); // harmless twice
+    record(db, 'a', 'x.second', {});
+    assert.deepEqual(a.seen.map((e) => e.type), ['x.first']);
+    assert.deepEqual(b.seen.map((e) => e.type), ['x.first', 'x.second']);
+  } finally {
+    a.off();
+    b.off();
+  }
+});
