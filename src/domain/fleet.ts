@@ -333,6 +333,7 @@ function assertFlewMission(db: DB, aircraftId: string, missionId: string) {
 
 export function recordCapture(db: DB, actor: string, input: { aircraftId: string; stationId: string; missionId?: string;
   uri: string; sha256: string; bytes: number }) {
+  if (!Number.isSafeInteger(input.bytes) || input.bytes < 0) throw badRequest('bytes must be a non-negative integer');
   return tx(db, () => {
     getAircraftRow(db, input.aircraftId);
     getStationRow(db, input.stationId);
