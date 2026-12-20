@@ -113,6 +113,15 @@ CREATE TABLE IF NOT EXISTS ontology_instances (
   PRIMARY KEY (object_type, instance_id)
 );
 
+CREATE TABLE IF NOT EXISTS ontology_link_instances (
+  link_name TEXT NOT NULL REFERENCES ontology_links(name),
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (link_name, source_id, target_id)
+);
+CREATE INDEX IF NOT EXISTS ontology_link_instances_target ON ontology_link_instances (link_name, target_id);
+
 CREATE TABLE IF NOT EXISTS ontology_action_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   action_name TEXT NOT NULL,
@@ -128,6 +137,58 @@ CREATE TABLE IF NOT EXISTS ontology_action_audit (
   timestamp TEXT NOT NULL
 );
 `;
+
+export type ObjectValues = Record<string, unknown>;
+
+export interface Neighbor {
+  link: string;
+  direction: "out" | "in";
+  objectType: string;
+  id: string;
+}
+
+function matchesType(value: unknown, type: PropertyType): boolean {
+  switch (type) {
+    case "string": return typeof value === "string";
+    case "number": return typeof value === "number" && Number.isFinite(value);
+    case "boolean": return typeof value === "boolean";
+    case "array": return Array.isArray(value);
+    case "object": return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+}
+
+/** Check values against an object type; returns every problem found (empty = valid). */
+export function validateObjectValues(type: ObjectType, values: ObjectValues): string[] {
+  const errors: string[] = [];
+  if (typeof values !== "object" || values === null || Array.isArray(values)) return ["values must be an object"];
+  for (const [key, def] of Object.entries(type.properties)) {
+    const v = values[key];
+    if (v === undefined || v === null) {
+      if (def.required || key === type.primaryKey) errors.push(`${key} is required`);
+      continue;
+    }
+    if (!matchesType(v, def.type)) errors.push(`${key} must be ${def.type}`);
+  }
+  for (const key of Object.keys(values)) {
+    if (!Object.hasOwn(type.properties, key)) errors.push(`${key} is not a property of ${type.name}`);
+  }
+  if (!Object.hasOwn(type.properties, type.primaryKey)) errors.push(`primary key ${type.primaryKey} is not a declared property`);
+  const pk = values[type.primaryKey];
+  if (pk !== undefined && pk !== null && typeof pk !== "string" && typeof pk !== "number") {
+    errors.push(`primary key ${type.primaryKey} must be a string or number`);
+  }
+  if (pk === "") errors.push(`primary key ${type.primaryKey} must not be empty`);
+  return errors;
+}
+
+export class OntologyValidationError extends Error {
+  readonly problems: string[];
+  constructor(message: string, problems: string[] = []) {
+    super(problems.length ? `${message}: ${problems.join("; ")}` : message);
+    this.problems = problems;
+    this.name = "OntologyValidationError";
+  }
+}
 
 export class OntologyRegistry {
   private db: DatabaseSync;
@@ -301,5 +362,75 @@ export class OntologyRegistry {
       preconditions: JSON.parse(row.preconditions),
       policyCheck: row.policy_check || undefined
     };
+  }
+
+  /** Insert or replace an object instance after validating it against its registered type. */
+  upsertObject(typeName: string, values: ObjectValues): string {
+    const type = this.getObjectType(typeName);
+    if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    if (type.deprecation.deprecated) {
+      throw new OntologyValidationError(`Object type ${typeName} is deprecated${type.deprecation.message ? ` (${type.deprecation.message})` : ""}; writes are refused`);
+    }
+    const problems = validateObjectValues(type, values);
+    if (problems.length) throw new OntologyValidationError(`Invalid ${typeName}`, problems);
+    const id = String(values[type.primaryKey]);
+    this.db.prepare(`INSERT INTO ontology_instances (object_type, instance_id, properties) VALUES (?, ?, ?)
+      ON CONFLICT (object_type, instance_id) DO UPDATE SET properties = excluded.properties`).run(typeName, id, JSON.stringify(values));
+    return id;
+  }
+
+  getObject(typeName: string, id: string): ObjectValues | undefined {
+    const row = this.db.prepare("SELECT properties FROM ontology_instances WHERE object_type = ? AND instance_id = ?").get(typeName, id) as { properties: string } | undefined;
+    return row ? JSON.parse(row.properties) : undefined;
+  }
+
+  /** Connect two existing objects through a registered link type, enforcing its cardinality. Idempotent. */
+  linkObjects(linkName: string, sourceId: string, targetId: string): void {
+    const link = this.getLinkType(linkName);
+    if (!link) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
+    if (!this.getObject(link.sourceType, sourceId)) throw new OntologyValidationError(`${link.sourceType} ${sourceId} not found`);
+    if (!this.getObject(link.targetType, targetId)) throw new OntologyValidationError(`${link.targetType} ${targetId} not found`);
+    const exists = this.db.prepare("SELECT 1 FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").get(linkName, sourceId, targetId);
+    if (exists) return;
+    const singleTarget = link.cardinality === "one-to-one" || link.cardinality === "many-to-one";
+    const singleSource = link.cardinality === "one-to-one" || link.cardinality === "one-to-many";
+    if (singleTarget) {
+      const other = this.db.prepare("SELECT target_id FROM ontology_link_instances WHERE link_name = ? AND source_id = ?").get(linkName, sourceId) as { target_id: string } | undefined;
+      if (other) throw new OntologyValidationError(`${linkName} is ${link.cardinality}: ${link.sourceType} ${sourceId} is already linked to ${link.targetType} ${other.target_id}`);
+    }
+    if (singleSource) {
+      const other = this.db.prepare("SELECT source_id FROM ontology_link_instances WHERE link_name = ? AND target_id = ?").get(linkName, targetId) as { source_id: string } | undefined;
+      if (other) throw new OntologyValidationError(`${linkName} is ${link.cardinality}: ${link.targetType} ${targetId} is already linked from ${link.sourceType} ${other.source_id}`);
+    }
+    this.db.prepare("INSERT INTO ontology_link_instances (link_name, source_id, target_id, created_at) VALUES (?, ?, ?, ?)").run(linkName, sourceId, targetId, new Date().toISOString());
+  }
+
+  unlinkObjects(linkName: string, sourceId: string, targetId: string): boolean {
+    const res = this.db.prepare("DELETE FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").run(linkName, sourceId, targetId);
+    return Number(res.changes) > 0;
+  }
+
+  /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
+  getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
+    const direction = opts.direction ?? "both";
+    const out: Neighbor[] = [];
+    const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
+      FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
+      WHERE (? IS NULL OR li.link_name = ?)
+        AND ((l.source_type = ? AND li.source_id = ?) OR (l.target_type = ? AND li.target_id = ?))
+      ORDER BY li.link_name, li.source_id, li.target_id`).all(opts.link ?? null, opts.link ?? null, typeName, id, typeName, id) as any[];
+    for (const r of rows) {
+      if (direction !== "in" && r.source_type === typeName && r.source_id === id) {
+        out.push({ link: r.link_name, direction: "out", objectType: r.target_type, id: r.target_id });
+      }
+      if (direction !== "out" && r.target_type === typeName && r.target_id === id) {
+        out.push({ link: r.link_name, direction: "in", objectType: r.source_type, id: r.source_id });
+      }
+    }
+    return out;
+  }
+
+  close(): void {
+    this.db.close();
   }
 }

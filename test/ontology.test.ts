@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
-import { OntologyRegistry } from "../src/ontology.js";
-import type { ObjectType, LinkType, MetricDefinition, LineageEdge, ActionType } from "../src/ontology.js";
+import { OntologyRegistry } from "../src/ontology.ts";
+import type { ObjectType, LinkType, MetricDefinition, LineageEdge, ActionType } from "../src/ontology.ts";
 
 test("OntologyRegistry: object type registration, validation and version bumping", () => {
   const registry = new OntologyRegistry();
