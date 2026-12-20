@@ -25,6 +25,7 @@ test('listCommands and track never treat a negative limit as unlimited', () => {
   assert.equal(track(db, 'a1', undefined, 2).length, 2);
   assert.deepEqual(listCommands(db, 'st', 0, -1), []);
   assert.equal(listCommands(db, 'st', 0, 2).length, 2);
+  assert.throws(() => listCommands(db, 'st', NaN, 2), RangeError);
 });
 
 test('listVoxels never treats a negative limit as unlimited', () => {
