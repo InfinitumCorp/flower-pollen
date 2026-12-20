@@ -617,6 +617,7 @@ export class OntologyRegistry {
   }
 
   getImpactAnalysis(node: string): string[] {
+    if (typeof node !== "string") throw new OntologyValidationError("lineage node must be a string");
     const visited = new Set<string>();
     const expanded = new Set<string>();
     const queue = [node];

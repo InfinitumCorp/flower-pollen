@@ -234,3 +234,9 @@ test("unlinkObjects refuses unknown link type", () => {
   assert.throws(() => r.unlinkObjects("nope", "a", "b"), /Link type nope not found/);
   r.close();
 });
+
+test("getImpactAnalysis refuses non-string node", () => {
+  const r = new OntologyRegistry();
+  assert.throws(() => r.getImpactAnalysis(5 as unknown as string), /lineage node must be a string/);
+  r.close();
+});
