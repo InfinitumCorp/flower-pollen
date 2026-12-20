@@ -58,6 +58,15 @@ describe('AuthThrottle', () => {
     assert.equal(th.size, 3);
   });
 
+  test('eviction spares clients that are currently locked out', () => {
+    const { th } = mk();
+    for (let i = 0; i < 3; i++) th.fail('locked');
+    assert.ok(th.retryAfterMs('locked') > 0);
+    for (const c of ['b', 'c', 'd', 'e', 'f']) th.fail(c);
+    assert.equal(th.size, 3);
+    assert.ok(th.retryAfterMs('locked') > 0);
+  });
+
   test('rejects nonsense options', () => {
     assert.throws(() => new AuthThrottle({ maxFailures: 0 }), RangeError);
     assert.throws(() => new AuthThrottle({ windowMs: Number.NaN }), RangeError);

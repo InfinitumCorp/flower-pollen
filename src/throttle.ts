@@ -59,8 +59,14 @@ export class AuthThrottle {
     } else {
       e = { failures: 0, windowStart: t, lockedUntil: 0, lockouts: 0 };
       if (this.entries.size >= this.opts.maxTracked) {
-        const oldest = this.entries.keys().next().value;
-        if (oldest !== undefined) this.entries.delete(oldest);
+        // Prefer evicting a client that is not currently locked out, so an attacker cannot shed
+        // an active lockout by flooding the table with fresh client ids.
+        let victim: string | undefined;
+        for (const [k, v] of this.entries) {
+          if (victim === undefined) victim = k;
+          if (v.lockedUntil <= t) { victim = k; break; }
+        }
+        if (victim !== undefined) this.entries.delete(victim);
       }
     }
     if (t - e.windowStart >= this.opts.windowMs) {
