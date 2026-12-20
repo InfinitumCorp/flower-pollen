@@ -67,6 +67,27 @@ describe('AuthThrottle', () => {
     assert.ok(th.retryAfterMs('locked') > 0);
   });
 
+  test('when every tracked client is locked out, the oldest is evicted and size stays bounded', () => {
+    const { th } = mk();
+    for (const c of ['a', 'b', 'c']) for (let i = 0; i < 3; i++) th.fail(c);
+    assert.equal(th.size, 3);
+    th.fail('d');
+    assert.equal(th.size, 3);
+    assert.equal(th.retryAfterMs('a'), 0, 'oldest locked client was evicted');
+    assert.ok(th.retryAfterMs('b') > 0);
+    assert.ok(th.retryAfterMs('c') > 0);
+  });
+
+  test('a client whose lockout expired becomes evictable again', () => {
+    const { th, clock } = mk();
+    for (let i = 0; i < 3; i++) th.fail('old');
+    for (const c of ['b', 'c']) for (let i = 0; i < 3; i++) th.fail(c);
+    clock.advance(500); // all three lockouts end
+    th.fail('x');
+    assert.equal(th.size, 3);
+    assert.equal(th.retryAfterMs('old'), 0);
+  });
+
   test('rejects nonsense options', () => {
     assert.throws(() => new AuthThrottle({ maxFailures: 0 }), RangeError);
     assert.throws(() => new AuthThrottle({ windowMs: Number.NaN }), RangeError);
