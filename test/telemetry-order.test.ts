@@ -88,3 +88,13 @@ test('a point with an unparseable timestamp is rejected without rolling back the
   assert.deepEqual(res.rejected.map((r) => r.reason), ['invalid telemetry values', 'invalid telemetry values']);
   assert.equal((await f.track()).length, 1);
 });
+
+test('a point with out-of-range coordinates or battery is rejected at the domain layer', async () => {
+  const f = await launched();
+  const id = (await f.view()).id;
+  const good = { aircraftId: id, lat: 0.004, lon: 0.006, altM: 50, batteryPct: 80 };
+  const res = ingestTelemetry(testDb, { role: 'commander', name: 'test' } as any,
+    [{ ...good, lat: 91 }, { ...good, lon: -181 }, { ...good, batteryPct: 101 }, { ...good, batteryPct: -1 }, good]);
+  assert.equal(res.accepted, 1);
+  assert.equal(res.rejected.length, 4);
+});

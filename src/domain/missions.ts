@@ -384,7 +384,9 @@ export function ingestTelemetry(db: DB, p: Principal, points: TelemetryPoint[]) 
       // back the whole batch (including valid points from other aircraft).
       const parsedTs = pt.ts ? new Date(pt.ts) : null;
       if ((parsedTs && Number.isNaN(parsedTs.getTime()))
-        || ![pt.lat, pt.lon, pt.altM, pt.batteryPct].every(Number.isFinite)) {
+        || ![pt.lat, pt.lon, pt.altM, pt.batteryPct].every(Number.isFinite)
+        // Same bounds as the HTTP schema, so the PX4 bridge (which skips it) cannot store an impossible fix.
+        || Math.abs(pt.lat) > 90 || Math.abs(pt.lon) > 180 || pt.batteryPct < 0 || pt.batteryPct > 100) {
         rejected.push({ aircraftId: pt.aircraftId, reason: 'invalid telemetry values' }); continue;
       }
       const ts = parsedTs ? parsedTs.toISOString() : received;
