@@ -156,6 +156,7 @@ export function transitionAircraft(db: DB, actor: string, id: string, to: Aircra
  * a Flower(TM) must first report a matching attested install.
  */
 export function setMaintenance(db: DB, p: { role: string }, actor: string, id: string, action: 'enter' | 'exit', reason?: string) {
+  if (action !== 'enter' && action !== 'exit') throw badRequest("action must be 'enter' or 'exit'");
   return tx(db, () => {
     if (action === 'exit' && getAircraftRow(db, id).quarantined) {
       if (p.role === 'station') {
