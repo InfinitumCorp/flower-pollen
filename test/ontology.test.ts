@@ -209,3 +209,12 @@ test("registerActionType refuses to target a deprecated object type", () => {
   );
   assert.strictEqual(registry.getActionType("TouchLegacy"), undefined);
 });
+
+test("OntologyRegistry: impact analysis terminates on cyclic lineage", () => {
+  const registry = new OntologyRegistry();
+  const ts = new Date().toISOString();
+  registry.addLineageEdge({ source: "a", target: "a", transformation: "self", timestamp: ts });
+  registry.addLineageEdge({ source: "a", target: "b", transformation: "t", timestamp: ts });
+  registry.addLineageEdge({ source: "b", target: "a", transformation: "t", timestamp: ts });
+  assert.deepStrictEqual(registry.getImpactAnalysis("a"), ["b"]);
+});

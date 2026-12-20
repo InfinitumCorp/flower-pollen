@@ -611,11 +611,13 @@ export class OntologyRegistry {
 
   getImpactAnalysis(node: string): string[] {
     const visited = new Set<string>();
+    const expanded = new Set<string>();
     const queue = [node];
 
     while (queue.length > 0) {
       const current = queue.shift()!;
-      if (visited.has(current)) continue;
+      if (expanded.has(current)) continue;
+      expanded.add(current);
       if (current !== node) visited.add(current);
 
       const targets = this.db.prepare("SELECT target FROM ontology_lineage WHERE source = ?").all(current) as { target: string }[];
