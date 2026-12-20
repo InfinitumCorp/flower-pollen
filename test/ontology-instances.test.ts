@@ -204,3 +204,13 @@ test("registerLinkType refuses new link types on deprecated object types but all
   );
   r.registerLinkType({ name: "station_aircraft", sourceType: "Station", targetType: "Aircraft", cardinality: "one-to-many", description: "edited" });
 });
+
+test("registerObjectType refuses a primary key that is not a declared property", () => {
+  const r = new OntologyRegistry();
+  assert.throws(
+    () => r.registerObjectType({ ...station, name: "Broken", primaryKey: "missing" }),
+    OntologyValidationError,
+  );
+  assert.equal(r.getObjectType("Broken"), undefined);
+  r.close();
+});

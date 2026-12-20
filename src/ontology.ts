@@ -311,6 +311,9 @@ export class OntologyRegistry {
 
   registerObjectType(obj: ObjectType): void {
     const validated = ObjectTypeSchema.parse(obj);
+    if (!Object.hasOwn(validated.properties, validated.primaryKey)) {
+      throw new OntologyValidationError(`Object type ${validated.name} primary key ${validated.primaryKey} is not a declared property`);
+    }
     const existing = this.db.prepare("SELECT schema_version, primary_key FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number; primary_key: string } | undefined;
     
     if (existing) {
