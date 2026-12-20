@@ -30,3 +30,11 @@ test('transitionAircraft rejects unknown target states with a clear error', () =
   assert.throws(() => transitionAircraft(db, 'x', 'a', 'bogus' as any), /unknown aircraft state/);
   assert.throws(() => transitionAircraft(db, 'x', 'a', 'constructor' as any), /unknown aircraft state/);
 });
+
+test('recordCapture rejects invalid uri for non-HTTP callers', () => {
+  const db = openDb();
+  const sha256 = 'a'.repeat(64);
+  for (const uri of ['', undefined, 5, 'x'.repeat(2049)]) {
+    assert.throws(() => recordCapture(db, 'x', { aircraftId: 'a', stationId: 's', uri: uri as any, sha256, bytes: 1 }), /uri must be/);
+  }
+});

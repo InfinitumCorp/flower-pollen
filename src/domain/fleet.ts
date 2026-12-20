@@ -351,6 +351,7 @@ function assertFlewMission(db: DB, aircraftId: string, missionId: string) {
 export function recordCapture(db: DB, actor: string, input: { aircraftId: string; stationId: string; missionId?: string;
   uri: string; sha256: string; bytes: number }) {
   if (!Number.isSafeInteger(input.bytes) || input.bytes < 0) throw badRequest('bytes must be a non-negative integer');
+  if (typeof input.uri !== 'string' || input.uri === '' || input.uri.length > 2048) throw badRequest('uri must be a non-empty string of at most 2048 characters');
   assertSha256(input.sha256);
   return tx(db, () => {
     getAircraftRow(db, input.aircraftId);
