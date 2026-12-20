@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
-import { attestFirmware, recordCapture, reportFirmwareInstall, listFirmware } from '../src/domain/fleet.ts';
+import { attestFirmware, recordCapture, reportFirmwareInstall, listFirmware, transitionAircraft } from '../src/domain/fleet.ts';
 
 const bad = ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), '0'.repeat(63)];
 
@@ -23,4 +23,10 @@ test('attestFirmware rejects invalid target and version for non-HTTP callers', (
   assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: '  ', sha256 }), /version must be/);
   assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: 'v'.repeat(65), sha256 }), /version must be/);
   assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: undefined as any, sha256 }), /version must be/);
+});
+
+test('transitionAircraft rejects unknown target states with a clear error', () => {
+  const db = openDb();
+  assert.throws(() => transitionAircraft(db, 'x', 'a', 'bogus' as any), /unknown aircraft state/);
+  assert.throws(() => transitionAircraft(db, 'x', 'a', 'constructor' as any), /unknown aircraft state/);
 });

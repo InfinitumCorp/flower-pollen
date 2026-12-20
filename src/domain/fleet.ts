@@ -140,6 +140,7 @@ export function registerAircraft(db: DB, actor: string, input: { serial: string;
 }
 
 export function transitionAircraft(db: DB, actor: string, id: string, to: AircraftState, reason?: string) {
+  if (typeof to !== 'string' || !Object.hasOwn(TRANSITIONS, to)) throw badRequest('unknown aircraft state');
   return tx(db, () => {
     const a = getAircraftRow(db, id);
     if (a.state === to) return aircraftView(a);
