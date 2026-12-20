@@ -82,6 +82,14 @@ test('sonar median keeps a noisy range and rejects a jump', () => {
   assert.equal(filterRange(beam, 0.01, { history: [], window: 5, jumpM: 1.5 }).reason, 'outside range gate');
 });
 
+test('sonar window below 1 or non-finite keeps only the newest sample', () => {
+  const beam = { minRangeM: 0.15, maxRangeM: 12 };
+  for (const window of [0, -2, Number.NaN]) {
+    const r = filterRange(beam, 1.2, { history: [1, 1.1, 1.0], window, jumpM: 1.5 });
+    assert.deepEqual(r.history, [1.2]);
+  }
+});
+
 test('landing and close-quarters hooks are advisories', () => {
   const far = advise([{ id: 'fwd', azimuthRad: 0, elevationRad: 0, rangeM: 6 }]);
   assert.equal(far.landing, 'clear');

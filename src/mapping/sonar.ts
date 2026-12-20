@@ -62,7 +62,9 @@ export function filterRange(beam: Pick<SonarBeam, 'minRangeM' | 'maxRangeM'>, sa
   if (last !== undefined && Math.abs(sample - last) > opts.jumpM) {
     return { rangeM: null, accepted: false, reason: 'range jump', history: opts.history };
   }
-  const history = [...opts.history, sample].slice(-opts.window);
+  // slice(-0) keeps everything and a negative count drops from the front, so clamp to >= 1 whole sample.
+  const window = Number.isFinite(opts.window) ? Math.max(1, Math.floor(opts.window)) : 1;
+  const history = [...opts.history, sample].slice(-window);
   const med = median(history);
   return { rangeM: sample < med ? sample : med, accepted: true, history };
 }
