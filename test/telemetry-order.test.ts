@@ -98,3 +98,13 @@ test('a point with out-of-range coordinates or battery is rejected at the domain
   assert.equal(res.accepted, 1);
   assert.equal(res.rejected.length, 4);
 });
+
+test('a point with an out-of-range altitude is rejected at the domain layer', async () => {
+  const f = await launched();
+  const id = (await f.view()).id;
+  const good = { aircraftId: id, lat: 0.004, lon: 0.006, altM: 50, batteryPct: 80 };
+  const res = ingestTelemetry(testDb, { role: 'commander', name: 'test' } as any,
+    [{ ...good, altM: 10_001 }, { ...good, altM: -101 }, good]);
+  assert.equal(res.accepted, 1);
+  assert.equal(res.rejected.length, 2);
+});
