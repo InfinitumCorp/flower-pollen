@@ -327,6 +327,20 @@ export class OntologyRegistry {
           throw new OntologyValidationError(`New schema for ${validated.name} would invalidate existing instance ${row.instance_id}`, problems);
         }
       }
+      // Governed metrics must keep working against the new schema.
+      const metricRows = this.db.prepare("SELECT name, computation FROM ontology_metrics WHERE computation IS NOT NULL").all() as { name: string; computation: string }[];
+      for (const m of metricRows) {
+        const comp = JSON.parse(m.computation) as MetricComputation;
+        if (comp.objectType !== validated.name) continue;
+        try {
+          this.validateComputation(m.name, comp, validated);
+        } catch (e) {
+          if (e instanceof OntologyValidationError) {
+            throw new OntologyValidationError(`New schema for ${validated.name} would break governed metric ${m.name}`, e.problems);
+          }
+          throw e;
+        }
+      }
       this.db.prepare(`UPDATE ontology_objects SET 
         primary_key = ?, properties = ?, schema_version = ?, metadata = ?, deprecated = ?, deprecation_message = ? 
         WHERE name = ?`).run(
@@ -478,8 +492,8 @@ export class OntologyRegistry {
     return rows.map((r) => this.getMetric(r.name)!);
   }
 
-  private validateComputation(metricName: string, comp: MetricComputation): ObjectType {
-    const type = this.getObjectType(comp.objectType);
+  private validateComputation(metricName: string, comp: MetricComputation, typeOverride?: ObjectType): ObjectType {
+    const type = typeOverride ?? this.getObjectType(comp.objectType);
     if (!type) throw new OntologyValidationError(`Metric ${metricName}: object type ${comp.objectType} not found in registry`);
     const problems: string[] = [];
     const def = comp.property !== undefined && Object.hasOwn(type.properties, comp.property) ? type.properties[comp.property] : undefined;

@@ -57,6 +57,26 @@ test("OntologyRegistry: refuses primary key change once instances exist", () => 
   assert.strictEqual(registry.getObjectType("Aircraft")?.primaryKey, "id");
 });
 
+test("OntologyRegistry: refuses schema bumps that would break a governed metric", () => {
+  const registry = new OntologyRegistry();
+  const type = {
+    name: "Aircraft",
+    primaryKey: "id",
+    properties: {
+      id: { name: "id", type: "string" as const, required: true },
+      hours: { name: "hours", type: "number" as const, required: false },
+    },
+    schemaVersion: 1,
+    metadata: {},
+    deprecation: { deprecated: false },
+  };
+  registry.registerObjectType(type);
+  registry.registerMetric({ name: "total_hours", expression: "sum(hours)", governedBy: "ops", computation: { objectType: "Aircraft", aggregation: "sum", property: "hours" } });
+  assert.throws(() => registry.registerObjectType({ ...type, properties: { id: type.properties.id }, schemaVersion: 2 }), /would break governed metric total_hours/);
+  assert.strictEqual(registry.getObjectType("Aircraft")?.schemaVersion, 1);
+  registry.registerObjectType({ ...type, schemaVersion: 2 });
+});
+
 test("OntologyRegistry: link types, cardinality and validation", () => {
   const registry = new OntologyRegistry();
 
