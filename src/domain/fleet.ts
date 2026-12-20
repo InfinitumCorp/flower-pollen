@@ -110,7 +110,7 @@ export function listAircraft(db: DB, filter: { stationId?: string; missionId?: s
 
 function assertBayFree(db: DB, stationId: string, bay: number, exceptAircraft?: string) {
   const st = getStationRow(db, stationId);
-  if (bay < 0 || bay >= st.bay_count) throw badRequest(`bay must be 0..${st.bay_count - 1}`);
+  if (!Number.isInteger(bay) || bay < 0 || bay >= st.bay_count) throw badRequest(`bay must be 0..${st.bay_count - 1}`);
   const taken = one(db, 'SELECT id FROM aircraft WHERE station_id = ? AND bay = ? AND id IS NOT ?', stationId, bay, exceptAircraft ?? null);
   if (taken) throw conflict(`bay ${bay} is occupied`);
 }
