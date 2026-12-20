@@ -150,3 +150,12 @@ test("search and traversal work after reopening a file-backed registry", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("searchObjects refuses an unknown orderBy direction instead of silently ascending", () => {
+  const r = fleet();
+  assert.throws(
+    () => r.searchObjects("Aircraft", { orderBy: { property: "battery", direction: "descending" as any } }),
+    OntologyValidationError,
+  );
+  assert.doesNotThrow(() => r.searchObjects("Aircraft", { orderBy: { property: "battery", direction: "desc" } }));
+});

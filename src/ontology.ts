@@ -811,6 +811,7 @@ export class OntologyRegistry {
       const def = Object.hasOwn(type.properties, opts.orderBy.property) ? type.properties[opts.orderBy.property] : undefined;
       if (!def) problems.push(`cannot order by ${opts.orderBy.property}: not a property of ${typeName}`);
       else if (!["string", "number", "boolean"].includes(def.type)) problems.push(`cannot order by ${opts.orderBy.property}: ${def.type} is not orderable`);
+      if (opts.orderBy.direction !== undefined && opts.orderBy.direction !== "asc" && opts.orderBy.direction !== "desc") problems.push('orderBy direction must be "asc" or "desc"');
     }
     const limit = opts.limit ?? 100;
     const offset = opts.offset ?? 0;
