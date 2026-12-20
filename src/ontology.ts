@@ -878,9 +878,9 @@ export class OntologyRegistry {
 
   /** Shortest link path between two objects within maxDepth hops, or undefined if none. */
   findPath(from: { objectType: string; id: string }, to: { objectType: string; id: string }, opts: Omit<TraverseOptions, "maxNodes"> = {}): PathStep[] | undefined {
+    const reachable = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 });
     if (from.objectType === to.objectType && from.id === to.id) return [];
-    const hit = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 })
-      .find((r) => r.objectType === to.objectType && r.id === to.id);
+    const hit = reachable.find((r) => r.objectType === to.objectType && r.id === to.id);
     return hit?.path;
   }
 

@@ -147,6 +147,14 @@ test("findPath returns the shortest path or undefined beyond the depth limit", (
   assert.deepStrictEqual(r.findPath({ objectType: "Station", id: "s1" }, { objectType: "Station", id: "s1" }), []);
 });
 
+test("findPath validates the start object and options even when from equals to", () => {
+  const r = fleet();
+  const ghost = { objectType: "Station", id: "nope" };
+  assert.throws(() => r.findPath(ghost, ghost), /not found/);
+  const s1 = { objectType: "Station", id: "s1" };
+  assert.throws(() => r.findPath(s1, s1, { maxDepth: 0 }), /maxDepth must be/);
+});
+
 test("search and traversal work after reopening a file-backed registry", () => {
   const dir = mkdtempSync(join(tmpdir(), "ontology-query-"));
   try {
