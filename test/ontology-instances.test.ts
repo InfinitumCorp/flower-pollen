@@ -240,3 +240,11 @@ test("getImpactAnalysis refuses non-string node", () => {
   assert.throws(() => r.getImpactAnalysis(5 as unknown as string), /lineage node must be a string/);
   r.close();
 });
+
+test("searchObjects, computeMetric and traverse refuse non-object options", () => {
+  const r = new OntologyRegistry();
+  assert.throws(() => r.searchObjects("Station", null as unknown as object), /options must be an object/);
+  assert.throws(() => r.computeMetric("m", null as unknown as object), /options must be an object/);
+  assert.throws(() => r.traverse("Station", "s1", null as unknown as object), /options must be an object/);
+  r.close();
+});

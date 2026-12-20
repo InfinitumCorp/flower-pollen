@@ -542,6 +542,7 @@ export class OntologyRegistry {
    * the metric's governed filters.
    */
   computeMetric(name: string, opts: ComputeMetricOptions = {}): MetricResult {
+    if (opts === null || typeof opts !== "object") throw new OntologyValidationError("metric options must be an object");
     const metric = this.getMetric(name);
     if (!metric) throw new OntologyValidationError(`Metric ${name} not found in registry`);
     if (!metric.computation) throw new OntologyValidationError(`Metric ${name} has no computation; it is documentation-only`);
@@ -810,6 +811,7 @@ export class OntologyRegistry {
    * properties and their values are type-checked, so an agent cannot probe undeclared fields.
    */
   searchObjects(typeName: string, opts: SearchOptions = {}): SearchResult {
+    if (opts === null || typeof opts !== "object") throw new OntologyValidationError("search options must be an object");
     const type = this.getObjectType(typeName);
     if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
     const problems: string[] = [];
@@ -847,6 +849,7 @@ export class OntologyRegistry {
    * shortest depth, with the path that reached it. Depth and node count are bounded.
    */
   traverse(typeName: string, id: string, opts: TraverseOptions = {}): ReachedObject[] {
+    if (opts === null || typeof opts !== "object") throw new OntologyValidationError("traverse options must be an object");
     const maxDepth = opts.maxDepth ?? 2;
     const maxNodes = opts.maxNodes ?? 1000;
     if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_TRAVERSE_DEPTH) {
