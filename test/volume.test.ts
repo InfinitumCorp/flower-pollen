@@ -35,7 +35,8 @@ test('a new database is sealed from the first open and survives close and reopen
   let db = openDb(path);
   assert.ok(existsSync(path));
   assert.equal(isPlainSqlite(path), false);
-  assert.equal(statSync(path).mode & 0o077, 0);
+  // POSIX permission bits are not meaningful on Windows.
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o077, 0);
   addStation(db, 'alpha');
   assert.equal(closeDb(db), true);
   assert.equal(readFileSync(path).includes('alpha'), false);
@@ -135,7 +136,9 @@ test('server state survives a hard kill after a checkpoint', async () => {
   const second = await start();
   assert.equal(second.out().includes('[bootstrap]'), false, 'the commander key was persisted');
   second.child.kill('SIGTERM');
-  const [code] = await once(second.child, 'exit');
-  assert.equal(code, 0);
+  const [code, signal] = await once(second.child, 'exit');
+  // Windows has no SIGTERM handler delivery: the child is terminated outright (code null).
+  if (process.platform === 'win32') assert.ok(code === 0 || signal === 'SIGTERM');
+  else assert.equal(code, 0);
   assert.equal(isPlainSqlite(path), false);
 });
