@@ -487,3 +487,6 @@ export const all = (db: DB, sql: string, ...params: any[]): Row[] =>
 export const run = (db: DB, sql: string, ...params: any[]) => db.prepare(sql).run(...params);
 
 export const now = () => new Date().toISOString();
+
+/** SQLite reads a negative LIMIT as "no limit"; clamp to a whole number >= 0 (non-finite becomes 0). */
+export const safeLimit = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0);

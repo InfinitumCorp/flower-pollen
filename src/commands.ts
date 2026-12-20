@@ -15,7 +15,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { readSigningKeyPem, writeSigningKeyPem } from './secrets.ts';
-import { type DB, all, one, run, now } from './db.ts';
+import { type DB, all, one, run, now, safeLimit } from './db.ts';
 import { record } from './ledger.ts';
 import { notFound, conflict } from './errors.ts';
 import { raiseAlert } from './domain/fleet.ts';
@@ -128,7 +128,7 @@ export function issueCommand(db: DB, stationId: string, kind: CommandKind,
 }
 
 export function listCommands(db: DB, stationId: string, afterCounter = 0, limit = 200) {
-  return all(db, 'SELECT * FROM station_commands WHERE station_id = ? AND counter > ? ORDER BY counter LIMIT ?', stationId, afterCounter, limit)
+  return all(db, 'SELECT * FROM station_commands WHERE station_id = ? AND counter > ? ORDER BY counter LIMIT ?', stationId, afterCounter, safeLimit(limit))
     .map((r) => ({ body: JSON.parse(r.body) as CommandBody, sig: r.sig as string, ack: r.acked_at ? { status: r.ack_status, at: r.acked_at, detail: r.ack_detail } : null }));
 }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type DB, type Row, all, one, run, now, tx } from '../db.ts';
+import { type DB, type Row, all, one, run, now, tx, safeLimit } from '../db.ts';
 import { record } from '../ledger.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 
@@ -197,7 +197,7 @@ export function track(db: DB, aircraftId: string, missionId?: string, limit = 10
   getAircraftRow(db, aircraftId);
   return all(db, `SELECT ts, lat, lon, alt_m, battery_pct, mission_id FROM telemetry
                   WHERE aircraft_id = ?1 AND (?2 IS NULL OR mission_id = ?2) ORDER BY ts DESC, id DESC LIMIT ?3`,
-    aircraftId, missionId ?? null, limit)
+    aircraftId, missionId ?? null, safeLimit(limit))
     .reverse()
     .map((r) => ({ ts: r.ts, lat: r.lat, lon: r.lon, altM: r.alt_m, batteryPct: r.battery_pct, missionId: r.mission_id }));
 }
