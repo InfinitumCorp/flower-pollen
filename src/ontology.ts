@@ -1,0 +1,436 @@
+import { z } from "zod";
+import { DatabaseSync } from "node:sqlite";
+
+// Persistent Ontology Storage - Unity Catalog & Palantir style Ontology Layer
+
+export const PropertyTypeSchema = z.enum(["string", "number", "boolean", "object", "array"]);
+export type PropertyType = z.infer<typeof PropertyTypeSchema>;
+
+export const PropertyDefinitionSchema = z.object({
+  name: z.string().min(1),
+  type: PropertyTypeSchema,
+  description: z.string().optional(),
+  required: z.boolean().default(false),
+});
+export type PropertyDefinition = z.infer<typeof PropertyDefinitionSchema>;
+
+export const ObjectTypeSchema = z.object({
+  name: z.string().min(1),
+  primaryKey: z.string().min(1),
+  properties: z.record(PropertyDefinitionSchema),
+  schemaVersion: z.number().int().positive().default(1),
+  metadata: z.record(z.string()).default({}),
+  deprecation: z.object({
+    deprecated: z.boolean().default(false),
+    message: z.string().optional(),
+  }).default({ deprecated: false }),
+});
+export type ObjectType = z.infer<typeof ObjectTypeSchema>;
+
+export const CardinalitySchema = z.enum(["one-to-one", "one-to-many", "many-to-one", "many-to-many"]);
+export type Cardinality = z.infer<typeof CardinalitySchema>;
+
+export const LinkTypeSchema = z.object({
+  name: z.string().min(1),
+  sourceType: z.string().min(1),
+  targetType: z.string().min(1),
+  cardinality: CardinalitySchema,
+  description: z.string().optional(),
+});
+export type LinkType = z.infer<typeof LinkTypeSchema>;
+
+export const MetricDefinitionSchema = z.object({
+  name: z.string().min(1),
+  expression: z.string().min(1),
+  governedBy: z.string().min(1),
+  description: z.string().optional(),
+});
+export type MetricDefinition = z.infer<typeof MetricDefinitionSchema>;
+
+export const LineageEdgeSchema = z.object({
+  source: z.string().min(1),
+  target: z.string().min(1),
+  transformation: z.string().min(1),
+  timestamp: z.string().min(1),
+});
+export type LineageEdge = z.infer<typeof LineageEdgeSchema>;
+
+export const ActionTypeSchema = z.object({
+  name: z.string().min(1),
+  targetObjectType: z.string().min(1),
+  parameters: z.record(PropertyDefinitionSchema),
+  preconditions: z.array(z.string()).default([]),
+  policyCheck: z.string().optional(),
+});
+export type ActionType = z.infer<typeof ActionTypeSchema>;
+
+const ONTOLOGY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS ontology_objects (
+  name TEXT PRIMARY KEY,
+  primary_key TEXT NOT NULL,
+  properties TEXT NOT NULL, -- JSON
+  schema_version INTEGER NOT NULL,
+  metadata TEXT NOT NULL, -- JSON
+  deprecated INTEGER NOT NULL DEFAULT 0,
+  deprecation_message TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ontology_links (
+  name TEXT PRIMARY KEY,
+  source_type TEXT NOT NULL REFERENCES ontology_objects(name),
+  target_type TEXT NOT NULL REFERENCES ontology_objects(name),
+  cardinality TEXT NOT NULL CHECK (cardinality IN ('one-to-one','one-to-many','many-to-one','many-to-many')),
+  description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ontology_metrics (
+  name TEXT PRIMARY KEY,
+  expression TEXT NOT NULL,
+  governed_by TEXT NOT NULL,
+  description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ontology_lineage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  target TEXT NOT NULL,
+  transformation TEXT NOT NULL,
+  timestamp TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ontology_actions (
+  name TEXT PRIMARY KEY,
+  target_object_type TEXT NOT NULL REFERENCES ontology_objects(name),
+  parameters TEXT NOT NULL, -- JSON
+  preconditions TEXT NOT NULL, -- JSON array
+  policy_check TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ontology_instances (
+  object_type TEXT NOT NULL REFERENCES ontology_objects(name),
+  instance_id TEXT NOT NULL,
+  properties TEXT NOT NULL, -- JSON
+  PRIMARY KEY (object_type, instance_id)
+);
+
+CREATE TABLE IF NOT EXISTS ontology_link_instances (
+  link_name TEXT NOT NULL REFERENCES ontology_links(name),
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (link_name, source_id, target_id)
+);
+CREATE INDEX IF NOT EXISTS ontology_link_instances_target ON ontology_link_instances (link_name, target_id);
+
+CREATE TABLE IF NOT EXISTS ontology_action_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action_name TEXT NOT NULL,
+  target_object_type TEXT NOT NULL,
+  instance_id TEXT,
+  parameters TEXT NOT NULL, -- JSON
+  actor TEXT NOT NULL,
+  dry_run INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  error_message TEXT,
+  hash TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  timestamp TEXT NOT NULL
+);
+`;
+
+export type ObjectValues = Record<string, unknown>;
+
+export interface Neighbor {
+  link: string;
+  direction: "out" | "in";
+  objectType: string;
+  id: string;
+}
+
+function matchesType(value: unknown, type: PropertyType): boolean {
+  switch (type) {
+    case "string": return typeof value === "string";
+    case "number": return typeof value === "number" && Number.isFinite(value);
+    case "boolean": return typeof value === "boolean";
+    case "array": return Array.isArray(value);
+    case "object": return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+}
+
+/** Check values against an object type; returns every problem found (empty = valid). */
+export function validateObjectValues(type: ObjectType, values: ObjectValues): string[] {
+  const errors: string[] = [];
+  if (typeof values !== "object" || values === null || Array.isArray(values)) return ["values must be an object"];
+  for (const [key, def] of Object.entries(type.properties)) {
+    const v = values[key];
+    if (v === undefined || v === null) {
+      if (def.required || key === type.primaryKey) errors.push(`${key} is required`);
+      continue;
+    }
+    if (!matchesType(v, def.type)) errors.push(`${key} must be ${def.type}`);
+  }
+  for (const key of Object.keys(values)) {
+    if (!Object.hasOwn(type.properties, key)) errors.push(`${key} is not a property of ${type.name}`);
+  }
+  if (!Object.hasOwn(type.properties, type.primaryKey)) errors.push(`primary key ${type.primaryKey} is not a declared property`);
+  const pk = values[type.primaryKey];
+  if (pk !== undefined && pk !== null && typeof pk !== "string" && typeof pk !== "number") {
+    errors.push(`primary key ${type.primaryKey} must be a string or number`);
+  }
+  if (pk === "") errors.push(`primary key ${type.primaryKey} must not be empty`);
+  return errors;
+}
+
+export class OntologyValidationError extends Error {
+  readonly problems: string[];
+  constructor(message: string, problems: string[] = []) {
+    super(problems.length ? `${message}: ${problems.join("; ")}` : message);
+    this.problems = problems;
+    this.name = "OntologyValidationError";
+  }
+}
+
+export class OntologyRegistry {
+  private db: DatabaseSync;
+
+  constructor(dbPath: string = ":memory:") {
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec(ONTOLOGY_SCHEMA);
+  }
+
+  registerObjectType(obj: ObjectType): void {
+    const validated = ObjectTypeSchema.parse(obj);
+    const existing = this.db.prepare("SELECT schema_version FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number } | undefined;
+    
+    if (existing) {
+      if (validated.schemaVersion <= existing.schema_version) {
+        throw new Error(`Schema version for ${validated.name} must be greater than existing version ${existing.schema_version}`);
+      }
+      this.db.prepare(`UPDATE ontology_objects SET 
+        primary_key = ?, properties = ?, schema_version = ?, metadata = ?, deprecated = ?, deprecation_message = ? 
+        WHERE name = ?`).run(
+        validated.primaryKey,
+        JSON.stringify(validated.properties),
+        validated.schemaVersion,
+        JSON.stringify(validated.metadata),
+        validated.deprecation.deprecated ? 1 : 0,
+        validated.deprecation.message || null,
+        validated.name
+      );
+    } else {
+      this.db.prepare(`INSERT INTO ontology_objects 
+        (name, primary_key, properties, schema_version, metadata, deprecated, deprecation_message) 
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+        validated.name,
+        validated.primaryKey,
+        JSON.stringify(validated.properties),
+        validated.schemaVersion,
+        JSON.stringify(validated.metadata),
+        validated.deprecation.deprecated ? 1 : 0,
+        validated.deprecation.message || null
+      );
+    }
+  }
+
+  getObjectType(name: string): ObjectType | undefined {
+    const row = this.db.prepare("SELECT * FROM ontology_objects WHERE name = ?").get(name) as any;
+    if (!row) return undefined;
+    return {
+      name: row.name,
+      primaryKey: row.primary_key,
+      properties: JSON.parse(row.properties),
+      schemaVersion: row.schema_version,
+      metadata: JSON.parse(row.metadata),
+      deprecation: {
+        deprecated: !!row.deprecated,
+        message: row.deprecation_message || undefined
+      }
+    };
+  }
+
+  registerLinkType(link: LinkType): void {
+    const validated = LinkTypeSchema.parse(link);
+    if (!this.getObjectType(validated.sourceType)) {
+      throw new Error(`Source object type ${validated.sourceType} not found in registry`);
+    }
+    if (!this.getObjectType(validated.targetType)) {
+      throw new Error(`Target object type ${validated.targetType} not found in registry`);
+    }
+
+    this.db.prepare(`INSERT OR REPLACE INTO ontology_links 
+      (name, source_type, target_type, cardinality, description) 
+      VALUES (?, ?, ?, ?, ?)`).run(
+      validated.name,
+      validated.sourceType,
+      validated.targetType,
+      validated.cardinality,
+      validated.description || null
+    );
+  }
+
+  getLinkType(name: string): LinkType | undefined {
+    const row = this.db.prepare("SELECT * FROM ontology_links WHERE name = ?").get(name) as any;
+    if (!row) return undefined;
+    return {
+      name: row.name,
+      sourceType: row.source_type,
+      targetType: row.target_type,
+      cardinality: row.cardinality,
+      description: row.description || undefined
+    };
+  }
+
+  registerMetric(metric: MetricDefinition): void {
+    const validated = MetricDefinitionSchema.parse(metric);
+    this.db.prepare(`INSERT OR REPLACE INTO ontology_metrics 
+      (name, expression, governed_by, description) 
+      VALUES (?, ?, ?, ?)`).run(
+      validated.name,
+      validated.expression,
+      validated.governedBy,
+      validated.description || null
+    );
+  }
+
+  getMetric(name: string): MetricDefinition | undefined {
+    const row = this.db.prepare("SELECT * FROM ontology_metrics WHERE name = ?").get(name) as any;
+    if (!row) return undefined;
+    return {
+      name: row.name,
+      expression: row.expression,
+      governedBy: row.governed_by,
+      description: row.description || undefined
+    };
+  }
+
+  addLineageEdge(edge: LineageEdge): void {
+    const validated = LineageEdgeSchema.parse(edge);
+    this.db.prepare(`INSERT INTO ontology_lineage 
+      (source, target, transformation, timestamp) 
+      VALUES (?, ?, ?, ?)`).run(
+      validated.source,
+      validated.target,
+      validated.transformation,
+      validated.timestamp
+    );
+  }
+
+  getImpactAnalysis(node: string): string[] {
+    const visited = new Set<string>();
+    const queue = [node];
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (visited.has(current)) continue;
+      if (current !== node) visited.add(current);
+
+      const targets = this.db.prepare("SELECT target FROM ontology_lineage WHERE source = ?").all(current) as { target: string }[];
+      for (const t of targets) {
+        if (!visited.has(t.target)) {
+          queue.push(t.target);
+        }
+      }
+    }
+
+    return Array.from(visited);
+  }
+
+  registerActionType(action: ActionType): void {
+    const validated = ActionTypeSchema.parse(action);
+    if (!this.getObjectType(validated.targetObjectType)) {
+      throw new Error(`Target object type ${validated.targetObjectType} not found in registry`);
+    }
+
+    this.db.prepare(`INSERT OR REPLACE INTO ontology_actions 
+      (name, target_object_type, parameters, preconditions, policy_check) 
+      VALUES (?, ?, ?, ?, ?)`).run(
+      validated.name,
+      validated.targetObjectType,
+      JSON.stringify(validated.parameters),
+      JSON.stringify(validated.preconditions),
+      validated.policyCheck || null
+    );
+  }
+
+  getActionType(name: string): ActionType | undefined {
+    const row = this.db.prepare("SELECT * FROM ontology_actions WHERE name = ?").get(name) as any;
+    if (!row) return undefined;
+    return {
+      name: row.name,
+      targetObjectType: row.target_object_type,
+      parameters: JSON.parse(row.parameters),
+      preconditions: JSON.parse(row.preconditions),
+      policyCheck: row.policy_check || undefined
+    };
+  }
+
+  /** Insert or replace an object instance after validating it against its registered type. */
+  upsertObject(typeName: string, values: ObjectValues): string {
+    const type = this.getObjectType(typeName);
+    if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    if (type.deprecation.deprecated) {
+      throw new OntologyValidationError(`Object type ${typeName} is deprecated${type.deprecation.message ? ` (${type.deprecation.message})` : ""}; writes are refused`);
+    }
+    const problems = validateObjectValues(type, values);
+    if (problems.length) throw new OntologyValidationError(`Invalid ${typeName}`, problems);
+    const id = String(values[type.primaryKey]);
+    this.db.prepare(`INSERT INTO ontology_instances (object_type, instance_id, properties) VALUES (?, ?, ?)
+      ON CONFLICT (object_type, instance_id) DO UPDATE SET properties = excluded.properties`).run(typeName, id, JSON.stringify(values));
+    return id;
+  }
+
+  getObject(typeName: string, id: string): ObjectValues | undefined {
+    const row = this.db.prepare("SELECT properties FROM ontology_instances WHERE object_type = ? AND instance_id = ?").get(typeName, id) as { properties: string } | undefined;
+    return row ? JSON.parse(row.properties) : undefined;
+  }
+
+  /** Connect two existing objects through a registered link type, enforcing its cardinality. Idempotent. */
+  linkObjects(linkName: string, sourceId: string, targetId: string): void {
+    const link = this.getLinkType(linkName);
+    if (!link) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
+    if (!this.getObject(link.sourceType, sourceId)) throw new OntologyValidationError(`${link.sourceType} ${sourceId} not found`);
+    if (!this.getObject(link.targetType, targetId)) throw new OntologyValidationError(`${link.targetType} ${targetId} not found`);
+    const exists = this.db.prepare("SELECT 1 FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").get(linkName, sourceId, targetId);
+    if (exists) return;
+    const singleTarget = link.cardinality === "one-to-one" || link.cardinality === "many-to-one";
+    const singleSource = link.cardinality === "one-to-one" || link.cardinality === "one-to-many";
+    if (singleTarget) {
+      const other = this.db.prepare("SELECT target_id FROM ontology_link_instances WHERE link_name = ? AND source_id = ?").get(linkName, sourceId) as { target_id: string } | undefined;
+      if (other) throw new OntologyValidationError(`${linkName} is ${link.cardinality}: ${link.sourceType} ${sourceId} is already linked to ${link.targetType} ${other.target_id}`);
+    }
+    if (singleSource) {
+      const other = this.db.prepare("SELECT source_id FROM ontology_link_instances WHERE link_name = ? AND target_id = ?").get(linkName, targetId) as { source_id: string } | undefined;
+      if (other) throw new OntologyValidationError(`${linkName} is ${link.cardinality}: ${link.targetType} ${targetId} is already linked from ${link.sourceType} ${other.source_id}`);
+    }
+    this.db.prepare("INSERT INTO ontology_link_instances (link_name, source_id, target_id, created_at) VALUES (?, ?, ?, ?)").run(linkName, sourceId, targetId, new Date().toISOString());
+  }
+
+  unlinkObjects(linkName: string, sourceId: string, targetId: string): boolean {
+    const res = this.db.prepare("DELETE FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").run(linkName, sourceId, targetId);
+    return Number(res.changes) > 0;
+  }
+
+  /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
+  getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
+    const direction = opts.direction ?? "both";
+    const out: Neighbor[] = [];
+    const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
+      FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
+      WHERE (? IS NULL OR li.link_name = ?)
+        AND ((l.source_type = ? AND li.source_id = ?) OR (l.target_type = ? AND li.target_id = ?))
+      ORDER BY li.link_name, li.source_id, li.target_id`).all(opts.link ?? null, opts.link ?? null, typeName, id, typeName, id) as any[];
+    for (const r of rows) {
+      if (direction !== "in" && r.source_type === typeName && r.source_id === id) {
+        out.push({ link: r.link_name, direction: "out", objectType: r.target_type, id: r.target_id });
+      }
+      if (direction !== "out" && r.target_type === typeName && r.target_id === id) {
+        out.push({ link: r.link_name, direction: "in", objectType: r.source_type, id: r.source_id });
+      }
+    }
+    return out;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
