@@ -691,12 +691,14 @@ export class OntologyRegistry {
   }
 
   getObject(typeName: string, id: string): ObjectValues | undefined {
+    if (typeof id !== "string") throw new OntologyValidationError("object id must be a string");
     const row = this.db.prepare("SELECT properties FROM ontology_instances WHERE object_type = ? AND instance_id = ?").get(typeName, id) as { properties: string } | undefined;
     return row ? JSON.parse(row.properties) : undefined;
   }
 
   /** Connect two existing objects through a registered link type, enforcing its cardinality. Idempotent. */
   linkObjects(linkName: string, sourceId: string, targetId: string): void {
+    if (typeof sourceId !== "string" || typeof targetId !== "string") throw new OntologyValidationError("link endpoint ids must be strings");
     const link = this.getLinkType(linkName);
     if (!link) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
     for (const t of new Set([link.sourceType, link.targetType])) {
@@ -720,6 +722,7 @@ export class OntologyRegistry {
   }
 
   unlinkObjects(linkName: string, sourceId: string, targetId: string): boolean {
+    if (typeof sourceId !== "string" || typeof targetId !== "string") throw new OntologyValidationError("link endpoint ids must be strings");
     const res = this.db.prepare("DELETE FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").run(linkName, sourceId, targetId);
     return Number(res.changes) > 0;
   }

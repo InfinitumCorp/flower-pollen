@@ -214,3 +214,11 @@ test("registerObjectType refuses a primary key that is not a declared property",
   assert.equal(r.getObjectType("Broken"), undefined);
   r.close();
 });
+
+test("object and link ids must be strings", () => {
+  const r = new OntologyRegistry();
+  assert.throws(() => r.getObject("Station", {} as unknown as string), OntologyValidationError);
+  assert.throws(() => r.getObject("Station", undefined as unknown as string), /id must be a string/);
+  assert.throws(() => r.linkObjects("x", 1 as unknown as string, "b"), /must be strings/);
+  assert.throws(() => r.unlinkObjects("x", "a", null as unknown as string), /must be strings/);
+});
