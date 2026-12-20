@@ -21,7 +21,8 @@ export interface MonitorState {
 }
 
 export function freshMonitor(cycleCount: number): MonitorState {
-  if (cycleCount < 1) throw new RangeError('cycle count');
+  // NaN and fractions would never count down to exactly zero, so the fault would never be raised.
+  if (!Number.isInteger(cycleCount) || cycleCount < 1) throw new RangeError('cycle count must be a positive integer');
   return { countdown: cycleCount, cycleCount };
 }
 

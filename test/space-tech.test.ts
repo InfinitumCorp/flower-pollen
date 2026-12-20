@@ -104,3 +104,8 @@ test('a starved LiDAR raises a sensor advisory and does not move the aircraft', 
   assert.equal(landing.advisoryOnly, true);
   await app.close();
 });
+
+test('freshMonitor rejects NaN, fractional, infinite and non-positive cycle counts', () => {
+  for (const bad of [NaN, 1.5, Infinity, 0, -1]) assert.throws(() => freshMonitor(bad), RangeError);
+  assert.equal(freshMonitor(1).countdown, 1);
+});
