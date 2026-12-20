@@ -163,3 +163,15 @@ test("metrics persist and older ontology files are migrated", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a governed computation cannot be erased by re-registering the metric without one", () => {
+  const r = fleet();
+  r.registerMetric(avgBattery);
+  assert.throws(
+    () => r.registerMetric({ name: avgBattery.name, expression: avgBattery.expression, governedBy: "FleetOps" }),
+    OntologyValidationError
+  );
+  assert.deepStrictEqual(r.getMetric(avgBattery.name)?.computation, avgBattery.computation);
+  assert.strictEqual(r.computeMetric(avgBattery.name).groups[0].value, 51.25);
+  r.close();
+});
