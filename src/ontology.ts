@@ -317,6 +317,13 @@ export class OntologyRegistry {
       if (validated.schemaVersion <= existing.schema_version) {
         throw new Error(`Schema version for ${validated.name} must be greater than existing version ${existing.schema_version}`);
       }
+      const rows = this.db.prepare("SELECT instance_id, properties FROM ontology_instances WHERE object_type = ?").all(validated.name) as { instance_id: string; properties: string }[];
+      for (const row of rows) {
+        const problems = validateObjectValues(validated, JSON.parse(row.properties));
+        if (problems.length) {
+          throw new OntologyValidationError(`New schema for ${validated.name} would invalidate existing instance ${row.instance_id}`, problems);
+        }
+      }
       this.db.prepare(`UPDATE ontology_objects SET 
         primary_key = ?, properties = ?, schema_version = ?, metadata = ?, deprecated = ?, deprecation_message = ? 
         WHERE name = ?`).run(

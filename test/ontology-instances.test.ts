@@ -172,3 +172,17 @@ test("re-registering a link type cannot orphan or violate existing link instance
   r.registerLinkType({ name: "station_aircraft", sourceType: "Station", targetType: "Aircraft", cardinality: "many-to-many", description: "ok" });
   assert.equal(r.getLinkType("station_aircraft")?.cardinality, "many-to-many");
 });
+
+test("a schema version bump cannot invalidate existing object instances", () => {
+  const r = seeded();
+  r.upsertObject("Station", { id: "s1", name: "A", online: true });
+  const v2 = (properties: ObjectType["properties"], primaryKey = "id"): ObjectType => ({ ...station, schemaVersion: 2, primaryKey, properties });
+  // dropping a property that instances hold is refused
+  assert.throws(() => r.registerObjectType(v2({ id: station.properties.id, name: station.properties.name })), OntologyValidationError);
+  // adding a new required property is refused
+  assert.throws(() => r.registerObjectType(v2({ ...station.properties, zone: { name: "zone", type: "string", required: true } })), OntologyValidationError);
+  assert.equal(r.getObjectType("Station")?.schemaVersion, 1);
+  // a compatible additive change succeeds
+  r.registerObjectType(v2({ ...station.properties, zone: { name: "zone", type: "string", required: false } }));
+  assert.equal(r.getObjectType("Station")?.schemaVersion, 2);
+});
