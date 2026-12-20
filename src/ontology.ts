@@ -147,6 +147,54 @@ export interface Neighbor {
   id: string;
 }
 
+export type FilterOp = "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "in" | "contains" | "exists";
+
+export interface PropertyFilter {
+  property: string;
+  op: FilterOp;
+  value?: unknown;
+}
+
+export interface SearchOptions {
+  where?: PropertyFilter[];
+  orderBy?: { property: string; direction?: "asc" | "desc" };
+  limit?: number;
+  offset?: number;
+}
+
+export interface SearchResult {
+  total: number;
+  objects: ObjectValues[];
+}
+
+export interface TraverseOptions {
+  /** Maximum number of hops from the start object (1-10, default 2). */
+  maxDepth?: number;
+  /** Only follow these link types (default: all). */
+  links?: string[];
+  direction?: "out" | "in" | "both";
+  /** Stop after this many reached objects (default 1000, max 10000). */
+  maxNodes?: number;
+}
+
+export interface PathStep {
+  link: string;
+  direction: "out" | "in";
+  objectType: string;
+  id: string;
+}
+
+export interface ReachedObject {
+  objectType: string;
+  id: string;
+  depth: number;
+  /** Shortest path from the start object, one step per hop. */
+  path: PathStep[];
+}
+
+export const MAX_TRAVERSE_DEPTH = 10;
+export const MAX_SEARCH_LIMIT = 1000;
+
 function matchesType(value: unknown, type: PropertyType): boolean {
   switch (type) {
     case "string": return typeof value === "string";
@@ -428,6 +476,133 @@ export class OntologyRegistry {
       }
     }
     return out;
+  }
+
+  /**
+   * Filtered search over the instances of one object type. Filters may only name declared
+   * properties and their values are type-checked, so an agent cannot probe undeclared fields.
+   */
+  searchObjects(typeName: string, opts: SearchOptions = {}): SearchResult {
+    const type = this.getObjectType(typeName);
+    if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    const problems: string[] = [];
+    const clauses: string[] = ["object_type = ?"];
+    const params: (string | number | null)[] = [typeName];
+    const path = (prop: string) => `$."${prop.replace(/"/g, '""')}"`;
+    const toSql = (v: unknown): string | number | null => (typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number | null));
+
+    for (const f of opts.where ?? []) {
+      const def = Object.hasOwn(type.properties, f.property) ? type.properties[f.property] : undefined;
+      if (!def) { problems.push(`${f.property} is not a property of ${typeName}`); continue; }
+      const scalarOk = (v: unknown) => ["string", "number", "boolean"].includes(def.type) && matchesType(v, def.type);
+      switch (f.op) {
+        case "exists":
+          clauses.push(f.value === false ? "json_type(properties, ?) IS NULL OR json_type(properties, ?) = 'null'" : "json_type(properties, ?) IS NOT NULL AND json_type(properties, ?) != 'null'");
+          clauses[clauses.length - 1] = `(${clauses[clauses.length - 1]})`;
+          params.push(path(f.property), path(f.property));
+          break;
+        case "eq": case "ne": case "gt": case "gte": case "lt": case "lte": {
+          if (!scalarOk(f.value)) { problems.push(`${f.property} ${f.op} needs a ${def.type} value`); break; }
+          if (["gt", "gte", "lt", "lte"].includes(f.op) && def.type === "boolean") { problems.push(`${f.property} ${f.op} is not defined for boolean`); break; }
+          const sqlOp = { eq: "=", ne: "!=", gt: ">", gte: ">=", lt: "<", lte: "<=" }[f.op];
+          clauses.push(f.op === "ne"
+            ? "(json_extract(properties, ?) IS NULL OR json_extract(properties, ?) != ?)"
+            : `json_extract(properties, ?) ${sqlOp} ?`);
+          if (f.op === "ne") params.push(path(f.property));
+          params.push(path(f.property), toSql(f.value));
+          break;
+        }
+        case "in": {
+          if (!Array.isArray(f.value) || f.value.length === 0 || f.value.length > 500 || !f.value.every(scalarOk)) {
+            problems.push(`${f.property} in needs 1-500 ${def.type} values`); break;
+          }
+          clauses.push(`json_extract(properties, ?) IN (${f.value.map(() => "?").join(", ")})`);
+          params.push(path(f.property), ...f.value.map(toSql));
+          break;
+        }
+        case "contains": {
+          if (def.type === "string" && typeof f.value === "string") {
+            clauses.push("instr(json_extract(properties, ?), ?) > 0");
+            params.push(path(f.property), f.value);
+          } else if (def.type === "array" && ["string", "number", "boolean"].includes(typeof f.value)) {
+            clauses.push("EXISTS (SELECT 1 FROM json_each(properties, ?) je WHERE je.value = ? AND je.type != 'object' AND je.type != 'array')");
+            params.push(path(f.property), toSql(f.value));
+          } else {
+            problems.push(`${f.property} contains needs a string property with a string value or an array property with a scalar value`);
+          }
+          break;
+        }
+        default:
+          problems.push(`unknown filter op ${String((f as PropertyFilter).op)}`);
+      }
+    }
+    let order = "instance_id ASC";
+    if (opts.orderBy) {
+      const def = Object.hasOwn(type.properties, opts.orderBy.property) ? type.properties[opts.orderBy.property] : undefined;
+      if (!def) problems.push(`cannot order by ${opts.orderBy.property}: not a property of ${typeName}`);
+      else if (!["string", "number", "boolean"].includes(def.type)) problems.push(`cannot order by ${opts.orderBy.property}: ${def.type} is not orderable`);
+    }
+    const limit = opts.limit ?? 100;
+    const offset = opts.offset ?? 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) problems.push(`limit must be an integer 1-${MAX_SEARCH_LIMIT}`);
+    if (!Number.isInteger(offset) || offset < 0) problems.push("offset must be a non-negative integer");
+    if (problems.length) throw new OntologyValidationError(`Invalid search on ${typeName}`, problems);
+
+    const where = clauses.join(" AND ");
+    const orderParams: string[] = [];
+    if (opts.orderBy) {
+      order = `json_extract(properties, ?) IS NULL, json_extract(properties, ?) ${opts.orderBy.direction === "desc" ? "DESC" : "ASC"}, instance_id ASC`;
+      orderParams.push(path(opts.orderBy.property), path(opts.orderBy.property));
+    }
+    const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM ontology_instances WHERE ${where}`).get(...params) as { n: number }).n;
+    const rows = this.db.prepare(`SELECT properties FROM ontology_instances WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .all(...params, ...orderParams, limit, offset) as { properties: string }[];
+    return { total: Number(total), objects: rows.map((r) => JSON.parse(r.properties)) };
+  }
+
+  /**
+   * Breadth-first, multi-hop traversal from one object. Each reached object is listed once, at its
+   * shortest depth, with the path that reached it. Depth and node count are bounded.
+   */
+  traverse(typeName: string, id: string, opts: TraverseOptions = {}): ReachedObject[] {
+    const maxDepth = opts.maxDepth ?? 2;
+    const maxNodes = opts.maxNodes ?? 1000;
+    if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_TRAVERSE_DEPTH) {
+      throw new OntologyValidationError(`maxDepth must be an integer 1-${MAX_TRAVERSE_DEPTH}`);
+    }
+    if (!Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 10000) throw new OntologyValidationError("maxNodes must be an integer 1-10000");
+    for (const l of opts.links ?? []) if (!this.getLinkType(l)) throw new OntologyValidationError(`Link type ${l} not found in registry`);
+    if (!this.getObject(typeName, id)) throw new OntologyValidationError(`${typeName} ${id} not found`);
+    const allowed = opts.links ? new Set(opts.links) : undefined;
+    const key = (t: string, i: string) => `${t}\u0000${i}`;
+    const seen = new Set([key(typeName, id)]);
+    const out: ReachedObject[] = [];
+    let frontier: ReachedObject[] = [{ objectType: typeName, id, depth: 0, path: [] }];
+    for (let depth = 1; depth <= maxDepth && frontier.length; depth++) {
+      const next: ReachedObject[] = [];
+      for (const node of frontier) {
+        for (const n of this.getNeighbors(node.objectType, node.id, { direction: opts.direction ?? "both" })) {
+          if (allowed && !allowed.has(n.link)) continue;
+          const k = key(n.objectType, n.id);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const reached = { objectType: n.objectType, id: n.id, depth, path: [...node.path, { ...n }] };
+          out.push(reached);
+          next.push(reached);
+          if (out.length >= maxNodes) return out;
+        }
+      }
+      frontier = next;
+    }
+    return out;
+  }
+
+  /** Shortest link path between two objects within maxDepth hops, or undefined if none. */
+  findPath(from: { objectType: string; id: string }, to: { objectType: string; id: string }, opts: Omit<TraverseOptions, "maxNodes"> = {}): PathStep[] | undefined {
+    if (from.objectType === to.objectType && from.id === to.id) return [];
+    const hit = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 })
+      .find((r) => r.objectType === to.objectType && r.id === to.id);
+    return hit?.path;
   }
 
   close(): void {
