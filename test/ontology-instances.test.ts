@@ -228,3 +228,9 @@ test("getNeighbors refuses non-string ids", () => {
   assert.throws(() => r.getNeighbors("Station", 5 as unknown as string), /id must be a string/);
   r.close();
 });
+
+test("unlinkObjects refuses unknown link type", () => {
+  const r = new OntologyRegistry();
+  assert.throws(() => r.unlinkObjects("nope", "a", "b"), /Link type nope not found/);
+  r.close();
+});
