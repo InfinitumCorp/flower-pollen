@@ -186,3 +186,11 @@ test("a schema version bump cannot invalidate existing object instances", () => 
   r.registerObjectType(v2({ ...station.properties, zone: { name: "zone", type: "string", required: false } }));
   assert.equal(r.getObjectType("Station")?.schemaVersion, 2);
 });
+
+test("linkObjects refuses new links once an endpoint type is deprecated", () => {
+  const r = seeded();
+  r.upsertObject("Station", { id: "s1", name: "North" });
+  r.upsertObject("Aircraft", { id: "a1", battery: 90 });
+  r.registerObjectType({ ...aircraft, schemaVersion: 2, deprecation: { deprecated: true, message: "retired" } });
+  assert.throws(() => r.linkObjects("station_aircraft", "s1", "a1"), /Object type Aircraft is deprecated/);
+});

@@ -678,6 +678,9 @@ export class OntologyRegistry {
   linkObjects(linkName: string, sourceId: string, targetId: string): void {
     const link = this.getLinkType(linkName);
     if (!link) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
+    for (const t of new Set([link.sourceType, link.targetType])) {
+      if (this.getObjectType(t)?.deprecation.deprecated) throw new OntologyValidationError(`Object type ${t} is deprecated; new links to it are refused`);
+    }
     if (!this.getObject(link.sourceType, sourceId)) throw new OntologyValidationError(`${link.sourceType} ${sourceId} not found`);
     if (!this.getObject(link.targetType, targetId)) throw new OntologyValidationError(`${link.targetType} ${targetId} not found`);
     const exists = this.db.prepare("SELECT 1 FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").get(linkName, sourceId, targetId);
