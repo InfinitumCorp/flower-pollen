@@ -81,6 +81,8 @@ export interface Cluster {
 }
 
 export function clusterOccupied(voxels: Array<Voxel & { center: Vec3 }>, cellM: number, limit = 40): Cluster[] {
+  // cellM <= 0 or non-finite makes every grid key NaN/Infinity and silently merges all voxels into one cluster.
+  if (!Number.isFinite(cellM) || cellM <= 0) throw new RangeError('clusterOccupied: cellM must be a positive finite number');
   const groups = new Map<string, { sum: Vec3; n: number; logOdds: number }>();
   for (const v of voxels) {
     const key = `${Math.floor(v.center.x / cellM)},${Math.floor(v.center.y / cellM)},${Math.floor(v.center.z / cellM)}`;

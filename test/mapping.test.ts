@@ -140,3 +140,10 @@ test('clusterOccupied clamps a negative or non-finite limit to zero clusters', (
   assert.equal(clusterOccupied(vs, 2, -1).length, 0);
   assert.equal(clusterOccupied(vs, 2, Number.NaN).length, 0);
 });
+
+test('clusterOccupied rejects a non-positive or non-finite cell size', () => {
+  const vs = [0, 10].map((x, i) => ({ ix: i, iy: 0, iz: 0, logOdds: 1, center: v3(x, 0, 0) }));
+  for (const cell of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => clusterOccupied(vs, cell), RangeError);
+  }
+});
