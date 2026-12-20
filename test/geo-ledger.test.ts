@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isValidCell, getResolution } from 'h3-js';
-import { coverageCells, h3ResolutionFor, haversineM, normalizeRing, pointInRing, type Ring } from '../src/geo.ts';
+import { areaM2, coverageCells, h3ResolutionFor, haversineM, normalizeRing, pointInRing, type Ring } from '../src/geo.ts';
 import { openDb, tx } from '../src/db.ts';
 import { record, verify } from '../src/ledger.ts';
 
@@ -98,4 +98,21 @@ test('normalizeRing rejects rings that wrap the antimeridian', () => {
   const wrap: Ring = [[179.999, 0], [-179.999, 0], [-179.999, 0.001], [179.999, 0.001]];
   assert.throws(() => normalizeRing(wrap), /antimeridian/);
   assert.throws(() => coverageCells(wrap, [], 10), /antimeridian/);
+});
+
+test('areaM2 is winding-independent and matches a known size', () => {
+  const sq: Ring = [[0, 0], [0.001, 0], [0.001, 0.001], [0, 0.001]];
+  const a = areaM2(sq);
+  assert.equal(a, areaM2([...sq].reverse()));
+  // ~111 m x ~110 m at the equator
+  assert.ok(a > 12_000 && a < 12_600, `area ${a}`);
+});
+
+test('pointInRing treats open and closed rings alike and excludes outside points', () => {
+  const sq: Ring = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  for (const ring of [sq, [...sq, sq[0]]]) {
+    assert.equal(pointInRing([0.5, 0.5], ring), true);
+    assert.equal(pointInRing([1.5, 0.5], ring), false);
+    assert.equal(pointInRing([0.5, -0.1], ring), false);
+  }
 });
