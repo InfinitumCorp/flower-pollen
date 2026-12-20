@@ -39,11 +39,34 @@ export const LinkTypeSchema = z.object({
 });
 export type LinkType = z.infer<typeof LinkTypeSchema>;
 
+export const MetricAggregationSchema = z.enum(["count", "count_distinct", "sum", "avg", "min", "max"]);
+export type MetricAggregation = z.infer<typeof MetricAggregationSchema>;
+
+/**
+ * The one canonical computation of a governed metric: an aggregation over one property of one
+ * object type, optionally restricted by governed filters that every caller inherits.
+ */
+export const MetricComputationSchema = z.object({
+  objectType: z.string().min(1),
+  aggregation: MetricAggregationSchema,
+  property: z.string().min(1).optional(),
+  where: z.array(z.object({
+    property: z.string().min(1),
+    op: z.enum(["eq", "ne", "gt", "gte", "lt", "lte", "in", "contains", "exists"]),
+    value: z.unknown().optional(),
+  })).optional(),
+});
+export type MetricComputation = z.infer<typeof MetricComputationSchema>;
+
 export const MetricDefinitionSchema = z.object({
   name: z.string().min(1),
   expression: z.string().min(1),
   governedBy: z.string().min(1),
   description: z.string().optional(),
+  /** Structured, executable computation. Metrics without one are documentation-only. */
+  computation: MetricComputationSchema.optional(),
+  /** Version of the computation; changing a computation requires a higher version. */
+  version: z.number().int().positive().optional(),
 });
 export type MetricDefinition = z.infer<typeof MetricDefinitionSchema>;
 
@@ -87,7 +110,9 @@ CREATE TABLE IF NOT EXISTS ontology_metrics (
   name TEXT PRIMARY KEY,
   expression TEXT NOT NULL,
   governed_by TEXT NOT NULL,
-  description TEXT
+  description TEXT,
+  computation TEXT, -- JSON MetricComputation
+  version INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS ontology_lineage (
@@ -192,6 +217,40 @@ export interface ReachedObject {
   path: PathStep[];
 }
 
+const path = (prop: string) => `$."${prop.replace(/"/g, '""')}"`;
+const toSql = (v: unknown): string | number | null => (typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number | null));
+
+export interface MetricGroup {
+  /** Group-by property values (empty object when ungrouped). */
+  key: Record<string, unknown>;
+  /** Aggregated value; null when no value qualified (avg/min/max over nothing). */
+  value: number | string | null;
+  /** Objects in the group after governed and caller filters. */
+  count: number;
+}
+
+export interface MetricResult {
+  metric: string;
+  version: number;
+  objectType: string;
+  aggregation: MetricAggregation;
+  property?: string;
+  groupBy: string[];
+  groups: MetricGroup[];
+}
+
+export interface ComputeMetricOptions {
+  /** Scalar properties of the metric's object type to group by (max 3). */
+  groupBy?: string[];
+  /** Extra filters, ANDed with the metric's governed filters (they can narrow, never widen). */
+  where?: PropertyFilter[];
+  /** Max groups returned (1-1000, default 1000). */
+  limit?: number;
+}
+
+export const MAX_METRIC_GROUP_BY = 3;
+export const MAX_METRIC_GROUPS = 1000;
+
 export const MAX_TRAVERSE_DEPTH = 10;
 export const MAX_SEARCH_LIMIT = 1000;
 
@@ -244,6 +303,10 @@ export class OntologyRegistry {
   constructor(dbPath: string = ":memory:") {
     this.db = new DatabaseSync(dbPath);
     this.db.exec(ONTOLOGY_SCHEMA);
+    // Ontology files created before metric computations existed lack these columns.
+    const cols = new Set((this.db.prepare("PRAGMA table_info(ontology_metrics)").all() as { name: string }[]).map((c) => c.name));
+    if (!cols.has("computation")) this.db.exec("ALTER TABLE ontology_metrics ADD COLUMN computation TEXT");
+    if (!cols.has("version")) this.db.exec("ALTER TABLE ontology_metrics ADD COLUMN version INTEGER");
   }
 
   registerObjectType(obj: ObjectType): void {
@@ -328,26 +391,155 @@ export class OntologyRegistry {
     };
   }
 
+  /**
+   * Register a governed metric. A metric with a computation is checked against its object type
+   * (property declared and suitable for the aggregation, governed filters valid). Its computation
+   * is canonical: replacing it with a different one needs a higher version, and versions never go back.
+   */
   registerMetric(metric: MetricDefinition): void {
     const validated = MetricDefinitionSchema.parse(metric);
+    const comp = validated.computation;
+    let version: number | null = null;
+    if (comp) {
+      this.validateComputation(validated.name, comp);
+      version = validated.version ?? 1;
+      const prev = this.getMetric(validated.name);
+      if (prev?.computation) {
+        const prevVersion = prev.version ?? 1;
+        const same = JSON.stringify(prev.computation) === JSON.stringify(comp);
+        if (version < prevVersion) {
+          throw new OntologyValidationError(`Metric ${validated.name} is at version ${prevVersion}; version ${version} would go back`);
+        }
+        if (!same && version === prevVersion) {
+          throw new OntologyValidationError(`Metric ${validated.name} already has a different computation at version ${prevVersion}; bump the version to change it`);
+        }
+      }
+    } else if (validated.version !== undefined) {
+      throw new OntologyValidationError(`Metric ${validated.name}: version needs a computation`);
+    }
     this.db.prepare(`INSERT OR REPLACE INTO ontology_metrics 
-      (name, expression, governed_by, description) 
-      VALUES (?, ?, ?, ?)`).run(
+      (name, expression, governed_by, description, computation, version) 
+      VALUES (?, ?, ?, ?, ?, ?)`).run(
       validated.name,
       validated.expression,
       validated.governedBy,
-      validated.description || null
+      validated.description || null,
+      comp ? JSON.stringify(comp) : null,
+      version
     );
   }
 
   getMetric(name: string): MetricDefinition | undefined {
     const row = this.db.prepare("SELECT * FROM ontology_metrics WHERE name = ?").get(name) as any;
     if (!row) return undefined;
-    return {
+    const out: MetricDefinition = {
       name: row.name,
       expression: row.expression,
       governedBy: row.governed_by,
       description: row.description || undefined
+    };
+    if (row.computation) {
+      out.computation = JSON.parse(row.computation);
+      out.version = Number(row.version ?? 1);
+    }
+    return out;
+  }
+
+  listMetrics(): MetricDefinition[] {
+    const rows = this.db.prepare("SELECT name FROM ontology_metrics ORDER BY name").all() as { name: string }[];
+    return rows.map((r) => this.getMetric(r.name)!);
+  }
+
+  private validateComputation(metricName: string, comp: MetricComputation): ObjectType {
+    const type = this.getObjectType(comp.objectType);
+    if (!type) throw new OntologyValidationError(`Metric ${metricName}: object type ${comp.objectType} not found in registry`);
+    const problems: string[] = [];
+    const def = comp.property !== undefined && Object.hasOwn(type.properties, comp.property) ? type.properties[comp.property] : undefined;
+    if (comp.property !== undefined && !def) problems.push(`${comp.property} is not a property of ${type.name}`);
+    switch (comp.aggregation) {
+      case "count":
+        break;
+      case "count_distinct":
+        if (!comp.property) problems.push("count_distinct needs a property");
+        else if (def && !["string", "number", "boolean"].includes(def.type)) problems.push(`count_distinct needs a scalar property; ${comp.property} is ${def.type}`);
+        break;
+      case "sum": case "avg":
+        if (!comp.property) problems.push(`${comp.aggregation} needs a property`);
+        else if (def && def.type !== "number") problems.push(`${comp.aggregation} needs a number property; ${comp.property} is ${def.type}`);
+        break;
+      case "min": case "max":
+        if (!comp.property) problems.push(`${comp.aggregation} needs a property`);
+        else if (def && def.type !== "number" && def.type !== "string") problems.push(`${comp.aggregation} needs a number or string property; ${comp.property} is ${def.type}`);
+        break;
+    }
+    // Governed filters go through the same checks as search filters.
+    this.filterClauses(type, (comp.where ?? []) as PropertyFilter[], problems, [], []);
+    if (problems.length) throw new OntologyValidationError(`Invalid computation for metric ${metricName}`, problems);
+    return type;
+  }
+
+  /**
+   * Compute a governed metric with its canonical computation, optionally grouped by scalar
+   * properties and narrowed by extra filters. Callers cannot change the aggregation or remove
+   * the metric's governed filters.
+   */
+  computeMetric(name: string, opts: ComputeMetricOptions = {}): MetricResult {
+    const metric = this.getMetric(name);
+    if (!metric) throw new OntologyValidationError(`Metric ${name} not found in registry`);
+    if (!metric.computation) throw new OntologyValidationError(`Metric ${name} has no computation; it is documentation-only`);
+    const comp = metric.computation;
+    const type = this.validateComputation(name, comp);
+    const groupBy = opts.groupBy ?? [];
+    const limit = opts.limit ?? MAX_METRIC_GROUPS;
+    const problems: string[] = [];
+    if (!Array.isArray(groupBy) || groupBy.length > MAX_METRIC_GROUP_BY) problems.push(`groupBy takes at most ${MAX_METRIC_GROUP_BY} properties`);
+    else {
+      if (new Set(groupBy).size !== groupBy.length) problems.push("groupBy properties must be distinct");
+      for (const g of groupBy) {
+        const def = typeof g === "string" && Object.hasOwn(type.properties, g) ? type.properties[g] : undefined;
+        if (!def) problems.push(`cannot group by ${String(g)}: not a property of ${type.name}`);
+        else if (!["string", "number", "boolean"].includes(def.type)) problems.push(`cannot group by ${g}: ${def.type} is not groupable`);
+      }
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_METRIC_GROUPS) problems.push(`limit must be an integer 1-${MAX_METRIC_GROUPS}`);
+    const clauses: string[] = ["object_type = ?"];
+    const params: (string | number | null)[] = [type.name];
+    this.filterClauses(type, (comp.where ?? []) as PropertyFilter[], problems, clauses, params);
+    this.filterClauses(type, opts.where ?? [], problems, clauses, params);
+    if (problems.length) throw new OntologyValidationError(`Invalid computation request for metric ${name}`, problems);
+
+    const valueExpr = "json_extract(properties, ?)";
+    const agg = {
+      count: comp.property ? `COUNT(${valueExpr})` : "COUNT(*)",
+      count_distinct: `COUNT(DISTINCT ${valueExpr})`,
+      sum: `TOTAL(${valueExpr})`,
+      avg: `AVG(${valueExpr})`,
+      min: `MIN(${valueExpr})`,
+      max: `MAX(${valueExpr})`,
+    }[comp.aggregation];
+    const aggParams = agg.includes("?") ? [path(comp.property!)] : [];
+    const groupCols = groupBy.map((_, i) => `json_extract(properties, ?) AS g${i}`);
+    const groupParams = groupBy.map(path);
+    const select = [...groupCols, `${agg} AS v`, "COUNT(*) AS n"].join(", ");
+    const groupSql = groupBy.length ? ` GROUP BY ${groupBy.map((_, i) => `g${i}`).join(", ")} ORDER BY ${groupBy.map((_, i) => `g${i} IS NULL, g${i}`).join(", ")}` : "";
+    const rows = this.db.prepare(`SELECT ${select} FROM ontology_instances WHERE ${clauses.join(" AND ")}${groupSql} LIMIT ?`)
+      .all(...groupParams, ...aggParams, ...params, limit) as Record<string, unknown>[];
+    const fromSql = (prop: string, v: unknown) => (v === null || v === undefined ? null : type.properties[prop].type === "boolean" ? v === 1 : v);
+    const groups: MetricGroup[] = rows.map((r) => {
+      const key: Record<string, unknown> = {};
+      groupBy.forEach((g, i) => { key[g] = fromSql(g, r[`g${i}`]); });
+      const raw = r.v;
+      const value = raw === null || raw === undefined ? null : typeof raw === "bigint" ? Number(raw) : (raw as number | string);
+      return { key, value, count: Number(r.n) };
+    });
+    return {
+      metric: metric.name,
+      version: metric.version ?? 1,
+      objectType: type.name,
+      aggregation: comp.aggregation,
+      ...(comp.property ? { property: comp.property } : {}),
+      groupBy,
+      groups,
     };
   }
 
@@ -478,22 +670,12 @@ export class OntologyRegistry {
     return out;
   }
 
-  /**
-   * Filtered search over the instances of one object type. Filters may only name declared
-   * properties and their values are type-checked, so an agent cannot probe undeclared fields.
-   */
-  searchObjects(typeName: string, opts: SearchOptions = {}): SearchResult {
-    const type = this.getObjectType(typeName);
-    if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
-    const problems: string[] = [];
-    const clauses: string[] = ["object_type = ?"];
-    const params: (string | number | null)[] = [typeName];
-    const path = (prop: string) => `$."${prop.replace(/"/g, '""')}"`;
-    const toSql = (v: unknown): string | number | null => (typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number | null));
-
-    for (const f of opts.where ?? []) {
+  /** Translate typed property filters into SQL over ontology_instances.properties (declared properties only). */
+  private filterClauses(type: ObjectType, where: PropertyFilter[], problems: string[], clauses: string[], params: (string | number | null)[]): void {
+    if (!Array.isArray(where)) { problems.push("where must be an array of filters"); return; }
+    for (const f of where) {
       const def = Object.hasOwn(type.properties, f.property) ? type.properties[f.property] : undefined;
-      if (!def) { problems.push(`${f.property} is not a property of ${typeName}`); continue; }
+      if (!def) { problems.push(`${f.property} is not a property of ${type.name}`); continue; }
       const scalarOk = (v: unknown) => ["string", "number", "boolean"].includes(def.type) && matchesType(v, def.type);
       switch (f.op) {
         case "exists":
@@ -536,6 +718,20 @@ export class OntologyRegistry {
           problems.push(`unknown filter op ${String((f as PropertyFilter).op)}`);
       }
     }
+  }
+
+  /**
+   * Filtered search over the instances of one object type. Filters may only name declared
+   * properties and their values are type-checked, so an agent cannot probe undeclared fields.
+   */
+  searchObjects(typeName: string, opts: SearchOptions = {}): SearchResult {
+    const type = this.getObjectType(typeName);
+    if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    const problems: string[] = [];
+    const clauses: string[] = ["object_type = ?"];
+    const params: (string | number | null)[] = [typeName];
+
+    this.filterClauses(type, opts.where ?? [], problems, clauses, params);
     let order = "instance_id ASC";
     if (opts.orderBy) {
       const def = Object.hasOwn(type.properties, opts.orderBy.property) ? type.properties[opts.orderBy.property] : undefined;
