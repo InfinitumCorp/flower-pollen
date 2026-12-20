@@ -134,6 +134,10 @@ test('ledger list pages by seq, round-trips payloads and links entries; empty le
   assert.equal(all3[1].prevHash, all3[0].hash);
   assert.deepEqual(list(db, 1, 1).map((e) => e.payload), [{ n: 2 }]);
   assert.deepEqual(list(db, 3), []);
+  // A negative LIMIT would mean "unlimited" in SQLite; it must yield no rows instead.
+  assert.deepEqual(list(db, 0, -1), []);
+  assert.deepEqual(list(db, 0, Number.NaN), []);
+  assert.equal(list(db, 0, 2.9).length, 2);
   // Deleting a middle entry (triggers bypassed) breaks the chain at the next entry.
   db.exec('DROP TRIGGER ledger_no_delete');
   db.exec('DELETE FROM ledger WHERE seq = 2');
