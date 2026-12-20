@@ -80,3 +80,16 @@ test('coverageCells refuses malformed areas and no-go zones with RangeError', ()
   assert.throws(() => coverageCells(square, 'x' as never, 100), RangeError);
   assert.throws(() => coverageCells(square, [[[0, 0]]], 100), RangeError);
 });
+
+test('normalizeRing rejects out-of-range and non-finite coordinates', () => {
+  for (const bad of [[181, 0], [0, 91], [0, -90.5], [NaN, 0], [0, Infinity]]) {
+    assert.throws(() => normalizeRing([[0, 0], [0.01, 0], bad as [number, number]]), RangeError);
+  }
+});
+
+test('coverageCells is deterministic and treats closed and open rings alike', () => {
+  const open = coverageCells(square, [], 100);
+  const closed = coverageCells([...square, square[0]], [], 100);
+  assert.deepEqual(closed, open);
+  assert.deepEqual(coverageCells(square, [], 100), open);
+});
