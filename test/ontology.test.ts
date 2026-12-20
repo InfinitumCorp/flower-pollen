@@ -36,6 +36,27 @@ test("OntologyRegistry: object type registration, validation and version bumping
   }, /Schema version for Aircraft must be greater than existing version 2/);
 });
 
+test("OntologyRegistry: refuses primary key change once instances exist", () => {
+  const registry = new OntologyRegistry();
+  const type: ObjectType = {
+    name: "Aircraft",
+    primaryKey: "id",
+    properties: {
+      id: { name: "id", type: "string", required: true },
+      tail: { name: "tail", type: "string", required: true },
+    },
+    schemaVersion: 1,
+    metadata: {},
+    deprecation: { deprecated: false },
+  };
+  registry.registerObjectType(type);
+  registry.registerObjectType({ ...type, primaryKey: "tail", schemaVersion: 2 });
+  registry.registerObjectType({ ...type, schemaVersion: 3 });
+  registry.upsertObject("Aircraft", { id: "a1", tail: "T1" });
+  assert.throws(() => registry.registerObjectType({ ...type, primaryKey: "tail", schemaVersion: 4 }), /primary key cannot change/);
+  assert.strictEqual(registry.getObjectType("Aircraft")?.primaryKey, "id");
+});
+
 test("OntologyRegistry: link types, cardinality and validation", () => {
   const registry = new OntologyRegistry();
 

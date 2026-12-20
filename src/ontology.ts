@@ -311,13 +311,16 @@ export class OntologyRegistry {
 
   registerObjectType(obj: ObjectType): void {
     const validated = ObjectTypeSchema.parse(obj);
-    const existing = this.db.prepare("SELECT schema_version FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number } | undefined;
+    const existing = this.db.prepare("SELECT schema_version, primary_key FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number; primary_key: string } | undefined;
     
     if (existing) {
       if (validated.schemaVersion <= existing.schema_version) {
         throw new Error(`Schema version for ${validated.name} must be greater than existing version ${existing.schema_version}`);
       }
       const rows = this.db.prepare("SELECT instance_id, properties FROM ontology_instances WHERE object_type = ?").all(validated.name) as { instance_id: string; properties: string }[];
+      if (rows.length && validated.primaryKey !== existing.primary_key) {
+        throw new OntologyValidationError(`Object type ${validated.name} has instances; its primary key cannot change from ${existing.primary_key} to ${validated.primaryKey}`);
+      }
       for (const row of rows) {
         const problems = validateObjectValues(validated, JSON.parse(row.properties));
         if (problems.length) {
