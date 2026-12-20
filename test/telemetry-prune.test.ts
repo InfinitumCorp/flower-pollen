@@ -16,3 +16,12 @@ test('pruneTelemetry deletes only rows strictly older than the cutoff and report
   assert.equal(pruneTelemetry(db, cutoff), 0, 'second run is a no-op');
   assert.equal(pruneTelemetry(db, new Date('2027-01-01T00:00:00.000Z')), 2);
 });
+
+test('pruneTelemetry rejects an invalid cutoff date and deletes nothing', () => {
+  const db = openDb();
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.prepare('INSERT INTO telemetry (aircraft_id, ts, lat, lon, alt_m, battery_pct) VALUES (?,?,?,?,?,?)')
+    .run('a1', '2026-01-01T00:00:00.000Z', 0, 0, 10, 90);
+  assert.throws(() => pruneTelemetry(db, new Date(NaN)), RangeError);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM telemetry').get() as { n: number }).n, 1);
+});
