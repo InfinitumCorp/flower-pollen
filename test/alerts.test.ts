@@ -23,5 +23,8 @@ test('alerts: raise, list open, acknowledge once, reject repeat and unknown ids'
 
 test('raiseAlert rejects an unknown severity via the schema constraint', () => {
   const db = openDb();
-  assert.throws(() => raiseAlert(db, { kind: 'k', severity: 'bogus' as 'info', detail: 'x' }));
+  assert.throws(() => raiseAlert(db, { kind: 'k', severity: 'bogus' as 'info', detail: 'x' }), /severity must be/);
+  assert.throws(() => raiseAlert(db, { kind: ' ', severity: 'info', detail: 'x' }), /kind must be/);
+  assert.throws(() => raiseAlert(db, { kind: 'k', severity: 'info', detail: undefined as unknown as string }), /detail must be/);
+  assert.equal(listAlerts(db, false).length, 0);
 });

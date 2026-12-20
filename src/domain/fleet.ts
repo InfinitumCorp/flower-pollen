@@ -256,6 +256,9 @@ export function readiness(db: DB, stationId: string) {
 
 export function raiseAlert(db: DB, a: { kind: string; severity: 'info' | 'warning' | 'critical'; detail: string;
   aircraftId?: string | null; missionId?: string | null; stationId?: string | null }) {
+  if (!['info', 'warning', 'critical'].includes(a.severity)) throw badRequest('severity must be info, warning or critical');
+  if (typeof a.kind !== 'string' || a.kind.trim() === '') throw badRequest('kind must be a non-empty string');
+  if (typeof a.detail !== 'string') throw badRequest('detail must be a string');
   run(db, 'INSERT INTO alerts (kind, severity, aircraft_id, mission_id, station_id, detail, created_at) VALUES (?,?,?,?,?,?,?)',
     a.kind, a.severity, a.aircraftId ?? null, a.missionId ?? null, a.stationId ?? null, a.detail, now());
   record(db, 'system', 'alert.raised', a);
