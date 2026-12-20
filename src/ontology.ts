@@ -74,7 +74,7 @@ export const LineageEdgeSchema = z.object({
   source: z.string().min(1),
   target: z.string().min(1),
   transformation: z.string().min(1),
-  timestamp: z.string().min(1),
+  timestamp: z.string().min(1).refine((s) => !Number.isNaN(Date.parse(s)), "timestamp must be a parseable date"),
 });
 export type LineageEdge = z.infer<typeof LineageEdgeSchema>;
 

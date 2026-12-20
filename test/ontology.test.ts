@@ -218,3 +218,9 @@ test("OntologyRegistry: impact analysis terminates on cyclic lineage", () => {
   registry.addLineageEdge({ source: "b", target: "a", transformation: "t", timestamp: ts });
   assert.deepStrictEqual(registry.getImpactAnalysis("a"), ["b"]);
 });
+
+test("OntologyRegistry: lineage edges with unparseable timestamps are refused", () => {
+  const registry = new OntologyRegistry();
+  assert.throws(() => registry.addLineageEdge({ source: "a", target: "b", transformation: "t", timestamp: "not-a-date" }));
+  assert.deepEqual(registry.getImpactAnalysis("a"), []);
+});
