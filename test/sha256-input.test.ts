@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
-import { attestFirmware, recordCapture, reportFirmwareInstall, acknowledgeAlert, listFirmware, transitionAircraft, setMaintenance } from '../src/domain/fleet.ts';
+import { stationHeartbeat, registerAircraft, attestFirmware, recordCapture, reportFirmwareInstall, acknowledgeAlert, listFirmware, transitionAircraft, setMaintenance } from '../src/domain/fleet.ts';
 
 const bad = ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), '0'.repeat(63)];
 
@@ -53,5 +53,13 @@ test('reportFirmwareInstall rejects invalid version and acknowledgeAlert rejects
   }
   for (const id of [NaN, 1.5, 0, -1, '1', undefined]) {
     assert.throws(() => acknowledgeAlert(db, 'x', id as any), /alert id must be/);
+  }
+});
+
+test('stationHeartbeat and registerAircraft reject malformed optional firmware', () => {
+  const db = openDb();
+  for (const fw of ['', '  ', 5, {}, 'v'.repeat(65)]) {
+    assert.throws(() => stationHeartbeat(db, 'x', 's', 'online', fw as any), /firmware must be/);
+    assert.throws(() => registerAircraft(db, 'x', { serial: 'S1', stationId: 's', bay: 1, firmware: fw as any }), /firmware must be/);
   }
 });
