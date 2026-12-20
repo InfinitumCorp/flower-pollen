@@ -75,6 +75,9 @@ export const centroid = (ring: Ring): LonLat =>
  * is re-checked so no cell is ever planned inside a no-go zone.
  */
 export function coverageCells(area: Ring, noGo: Ring[], cellSizeM: number): { res: number; cells: CoverageCell[] } {
+  if (!Array.isArray(noGo)) throw new RangeError('no-go zones must be an array of polygons');
+  area = normalizeRing(area);
+  noGo = noGo.map(normalizeRing);
   const mid = centroid(area);
   const res = h3ResolutionFor(cellSizeM, mid);
   const estimate = areaM2(area) / hexAreaM2(res, mid);

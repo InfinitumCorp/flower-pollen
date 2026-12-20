@@ -74,3 +74,9 @@ test('normalizeRing rejects malformed rings with RangeError instead of TypeError
     assert.throws(() => normalizeRing(bad as never), RangeError);
   }
 });
+
+test('coverageCells refuses malformed areas and no-go zones with RangeError', () => {
+  assert.throws(() => coverageCells([], [], 100), RangeError);
+  assert.throws(() => coverageCells(square, 'x' as never, 100), RangeError);
+  assert.throws(() => coverageCells(square, [[[0, 0]]], 100), RangeError);
+});
