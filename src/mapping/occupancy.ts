@@ -41,8 +41,15 @@ export const occupancyOf = (logOdds: number | undefined): Occupancy => {
 
 const clamp = (v: number) => Math.min(LOG_ODDS_MAX, Math.max(LOG_ODDS_MIN, v));
 
+/** Non-positive resolution or non-finite endpoints would otherwise yield 8000 garbage cells. */
+function assertRay(a: Vec3, b: Vec3, resolution: number): void {
+  if (!Number.isFinite(resolution) || resolution <= 0) throw new RangeError('resolution must be positive and finite');
+  if (![a.x, a.y, a.z, b.x, b.y, b.z].every(Number.isFinite)) throw new RangeError('ray endpoints must be finite');
+}
+
 /** Voxels a segment crosses, including both ends. Grid index is `floor(coord / resolution)`. */
 export function traverseVoxels(a: Vec3, b: Vec3, resolution: number): Array<[number, number, number]> {
+  assertRay(a, b, resolution);
   const cells: Array<[number, number, number]> = [];
   let ix = Math.floor(a.x / resolution);
   let iy = Math.floor(a.y / resolution);
@@ -82,6 +89,7 @@ export function traverseVoxels(a: Vec3, b: Vec3, resolution: number): Array<[num
 
 /** How many voxels `traverseVoxels` will visit for a segment, without walking it. */
 export function rayCells(a: Vec3, b: Vec3, resolution: number): number {
+  assertRay(a, b, resolution);
   const steps = (p: number, q: number) => Math.abs(Math.floor(q / resolution) - Math.floor(p / resolution));
   return Math.min(MAX_RAY_CELLS, steps(a.x, b.x) + steps(a.y, b.y) + steps(a.z, b.z)) + 1;
 }

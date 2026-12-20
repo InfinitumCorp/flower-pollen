@@ -39,6 +39,17 @@ test('rayCells matches the length of the walk', () => {
   }
 });
 
+test('traverseVoxels and rayCells reject bad resolution and non-finite endpoints', () => {
+  const o = { x: 0, y: 0, z: 0 };
+  const p = { x: 1, y: 1, z: 1 };
+  for (const res of [0, -1, NaN, Infinity]) {
+    assert.throws(() => traverseVoxels(o, p, res), RangeError);
+    assert.throws(() => rayCells(o, p, res), RangeError);
+  }
+  assert.throws(() => traverseVoxels(o, { x: NaN, y: 0, z: 0 }, 0.25), RangeError);
+  assert.throws(() => rayCells(o, { x: 0, y: Infinity, z: 0 }, 0.25), RangeError);
+});
+
 test('a frame that would cross too many voxels is refused and nothing is mapped', async () => {
   const mapId = await newMap(0.05);
   const long = Array.from({ length: 1000 }, (_, i) => ({ x: 75, y: i * 0.01, z: 0 }));
