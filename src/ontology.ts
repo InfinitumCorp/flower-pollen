@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 
 // Persistent Ontology Storage - Unity Catalog & Palantir style Ontology Layer
 
@@ -70,20 +71,85 @@ export const MetricDefinitionSchema = z.object({
 });
 export type MetricDefinition = z.infer<typeof MetricDefinitionSchema>;
 
+/**
+ * One lineage edge. Nodes are "kind:name" strings (table:raw_telemetry, object:Aircraft,
+ * metric:fleet_avg_battery, agent:dispatch-bot, ...). object:/metric: nodes are checked against
+ * the registry. sourceColumn/targetColumn make the edge field-level; an edge without a column
+ * carries the whole node, so it propagates every field.
+ */
 export const LineageEdgeSchema = z.object({
   source: z.string().min(1),
   target: z.string().min(1),
   transformation: z.string().min(1),
   timestamp: z.string().min(1),
+  sourceColumn: z.string().min(1).optional(),
+  targetColumn: z.string().min(1).optional(),
 });
 export type LineageEdge = z.infer<typeof LineageEdgeSchema>;
+
+/** A stored or derived lineage edge as returned by listLineage. */
+export interface LineageRecord extends LineageEdge {
+  /** Row id of a stored edge; absent for derived edges. */
+  id?: number;
+  /** When the registry recorded the edge (audit time, set by the database). */
+  recordedAt?: string;
+  /** True for edges computed from metric computations and action edits. */
+  derived?: boolean;
+}
+
+export interface LineageQueryOptions {
+  /** Start from one field of the node instead of the whole node. */
+  column?: string;
+  /** Hops to follow (default 25, max MAX_LINEAGE_DEPTH). */
+  maxDepth?: number;
+  /** Include edges derived from metric computations and action edits (default true). */
+  includeDerived?: boolean;
+}
+
+/** A node (optionally one of its fields) reached by impact analysis or an upstream trace. */
+export interface LineageHit {
+  node: string;
+  column?: string;
+  depth: number;
+  /** The edge through which the node was first reached. */
+  via: LineageRecord;
+}
+
+export const MAX_LINEAGE_DEPTH = 50;
+const MAX_LINEAGE_HITS = 10000;
+
+const FilterSpecSchema = z.object({
+  property: z.string().min(1),
+  op: z.enum(["eq", "ne", "gt", "gte", "lt", "lte", "in", "contains", "exists"]),
+  value: z.unknown().optional(),
+});
+
+/**
+ * Access policy of an action. roles = RBAC (actor must hold one); row = ABAC filters the target
+ * object must satisfy, optionally comparing against an actor attribute; columns = property-level
+ * write grants (property -> roles allowed to change it).
+ */
+export const ActionPolicySchema = z.object({
+  roles: z.array(z.string().min(1)).optional(),
+  row: z.array(FilterSpecSchema.extend({ actorAttribute: z.string().min(1).optional() })).optional(),
+  columns: z.record(z.array(z.string().min(1))).optional(),
+});
+export type ActionPolicy = z.infer<typeof ActionPolicySchema>;
 
 export const ActionTypeSchema = z.object({
   name: z.string().min(1),
   targetObjectType: z.string().min(1),
   parameters: z.record(PropertyDefinitionSchema),
+  /** Human-readable preconditions (documentation). Executable ones go in `conditions`. */
   preconditions: z.array(z.string()).default([]),
   policyCheck: z.string().optional(),
+  /** What executing the action does to the target object (default "update"). */
+  kind: z.enum(["create", "update", "delete"]).optional(),
+  /** Target property -> parameter whose value it receives. */
+  edits: z.record(z.string().min(1)).optional(),
+  /** Executable preconditions on the current target object (update/delete). */
+  conditions: z.array(FilterSpecSchema).optional(),
+  policy: ActionPolicySchema.optional(),
 });
 export type ActionType = z.infer<typeof ActionTypeSchema>;
 
@@ -120,7 +186,10 @@ CREATE TABLE IF NOT EXISTS ontology_lineage (
   source TEXT NOT NULL,
   target TEXT NOT NULL,
   transformation TEXT NOT NULL,
-  timestamp TEXT NOT NULL
+  timestamp TEXT NOT NULL,
+  source_column TEXT,
+  target_column TEXT,
+  recorded_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS ontology_actions (
@@ -162,6 +231,15 @@ CREATE TABLE IF NOT EXISTS ontology_action_audit (
   timestamp TEXT NOT NULL
 );
 `;
+
+const AUDIT_IMMUTABLE = `
+CREATE TRIGGER IF NOT EXISTS ontology_action_audit_no_update BEFORE UPDATE ON ontology_action_audit
+BEGIN SELECT RAISE(ABORT, 'ontology_action_audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ontology_action_audit_no_delete BEFORE DELETE ON ontology_action_audit
+BEGIN SELECT RAISE(ABORT, 'ontology_action_audit is append-only'); END;
+`;
+
+export const AUDIT_GENESIS = "0".repeat(64);
 
 export type ObjectValues = Record<string, unknown>;
 
@@ -288,6 +366,77 @@ export function validateObjectValues(type: ObjectType, values: ObjectValues): st
   return errors;
 }
 
+export interface ActionActor {
+  id: string;
+  roles?: string[];
+  attributes?: Record<string, unknown>;
+}
+
+export interface ActionRequest {
+  actor: ActionActor;
+  /** Primary key of the target object (update/delete). */
+  targetId?: string;
+  params?: Record<string, unknown>;
+  /** Plan and audit the change without committing it. */
+  dryRun?: boolean;
+}
+
+export type ActionStatus = "applied" | "planned" | "denied" | "invalid" | "precondition_failed";
+
+export interface AuditRef { seq: number; hash: string; prevHash: string }
+
+export interface ActionResult {
+  status: ActionStatus;
+  action: string;
+  kind: "create" | "update" | "delete";
+  objectType: string;
+  targetId?: string;
+  dryRun: boolean;
+  before?: ObjectValues;
+  after?: ObjectValues;
+  changedProperties: string[];
+  problems: string[];
+  audit: AuditRef;
+}
+
+export interface AuditEntry {
+  seq: number; timestamp: string; action: string; objectType: string; instanceId?: string; params: unknown;
+  actor: string; dryRun: boolean; status: ActionStatus; error?: string; changes: unknown; prevHash: string; hash: string;
+}
+
+function auditDigest(prev: string, ts: string, action: string, objectType: string, instanceId: string | null, params: string,
+  actor: string, dryRun: boolean, status: string, error: string | null, changes: string): string {
+  return createHash("sha256").update(JSON.stringify([prev, ts, action, objectType, instanceId, params, actor, dryRun, status, error, changes])).digest("hex");
+}
+
+function compareScalar(a: unknown, b: unknown): number | undefined {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  return undefined;
+}
+
+/** In-memory evaluation of a property filter, matching the SQL semantics used by searchObjects. */
+export function matchesFilter(values: ObjectValues, f: PropertyFilter): boolean {
+  const v = Object.hasOwn(values, f.property) ? values[f.property] : undefined;
+  const present = v !== undefined && v !== null;
+  switch (f.op) {
+    case "exists": return f.value === false ? !present : present;
+    case "eq": return present && v === f.value;
+    case "ne": return !present || v !== f.value;
+    case "gt": case "gte": case "lt": case "lte": {
+      const c = compareScalar(v, f.value);
+      if (c === undefined) return false;
+      return f.op === "gt" ? c > 0 : f.op === "gte" ? c >= 0 : f.op === "lt" ? c < 0 : c <= 0;
+    }
+    case "in": return present && Array.isArray(f.value) && f.value.includes(v);
+    case "contains":
+      if (typeof v === "string" && typeof f.value === "string") return v.includes(f.value);
+      if (Array.isArray(v)) return v.includes(f.value);
+      return false;
+    default: return false;
+  }
+}
+
 export class OntologyValidationError extends Error {
   readonly problems: string[];
   constructor(message: string, problems: string[] = []) {
@@ -307,6 +456,16 @@ export class OntologyRegistry {
     const cols = new Set((this.db.prepare("PRAGMA table_info(ontology_metrics)").all() as { name: string }[]).map((c) => c.name));
     if (!cols.has("computation")) this.db.exec("ALTER TABLE ontology_metrics ADD COLUMN computation TEXT");
     if (!cols.has("version")) this.db.exec("ALTER TABLE ontology_metrics ADD COLUMN version INTEGER");
+    const actionCols = new Set((this.db.prepare("PRAGMA table_info(ontology_actions)").all() as { name: string }[]).map((c) => c.name));
+    if (!actionCols.has("spec")) this.db.exec("ALTER TABLE ontology_actions ADD COLUMN spec TEXT");
+    const auditCols = new Set((this.db.prepare("PRAGMA table_info(ontology_action_audit)").all() as { name: string }[]).map((c) => c.name));
+    if (!auditCols.has("changes")) this.db.exec("ALTER TABLE ontology_action_audit ADD COLUMN changes TEXT");
+    const lineageCols = new Set((this.db.prepare("PRAGMA table_info(ontology_lineage)").all() as { name: string }[]).map((c) => c.name));
+    if (!lineageCols.has("source_column")) this.db.exec("ALTER TABLE ontology_lineage ADD COLUMN source_column TEXT");
+    if (!lineageCols.has("target_column")) this.db.exec("ALTER TABLE ontology_lineage ADD COLUMN target_column TEXT");
+    // ALTER TABLE cannot add a column with a non-constant default; legacy rows keep NULL.
+    if (!lineageCols.has("recorded_at")) this.db.exec("ALTER TABLE ontology_lineage ADD COLUMN recorded_at TEXT");
+    this.db.exec(AUDIT_IMMUTABLE);
   }
 
   registerObjectType(obj: ObjectType): void {
@@ -543,52 +702,195 @@ export class OntologyRegistry {
     };
   }
 
+  /** Check an object:/metric: lineage endpoint against the registry. Other kinds are free-form. */
+  private checkLineageNode(node: string, column: string | undefined, side: string, problems: string[]): void {
+    const sep = node.indexOf(":");
+    if (sep <= 0 || sep === node.length - 1) {
+      problems.push(`${side} ${node} must look like kind:name`);
+      return;
+    }
+    const kind = node.slice(0, sep);
+    const name = node.slice(sep + 1);
+    if (kind === "object") {
+      const type = this.getObjectType(name);
+      if (!type) problems.push(`${side} object type ${name} not found in registry`);
+      else if (column !== undefined && !Object.hasOwn(type.properties, column)) problems.push(`${side} column ${column} is not a property of ${name}`);
+    } else if (kind === "metric") {
+      if (!this.getMetric(name)) problems.push(`${side} metric ${name} not found in registry`);
+      if (column !== undefined) problems.push(`${side} metric nodes have no columns`);
+    }
+  }
+
   addLineageEdge(edge: LineageEdge): void {
     const validated = LineageEdgeSchema.parse(edge);
-    this.db.prepare(`INSERT INTO ontology_lineage 
-      (source, target, transformation, timestamp) 
-      VALUES (?, ?, ?, ?)`).run(
+    const problems: string[] = [];
+    this.checkLineageNode(validated.source, validated.sourceColumn, "source", problems);
+    this.checkLineageNode(validated.target, validated.targetColumn, "target", problems);
+    if (Number.isNaN(Date.parse(validated.timestamp))) problems.push(`timestamp ${validated.timestamp} is not a date`);
+    if (validated.source === validated.target && validated.sourceColumn === validated.targetColumn) problems.push("an edge cannot point at itself");
+    if (problems.length) throw new OntologyValidationError(`Invalid lineage edge ${validated.source} -> ${validated.target}`, problems);
+    this.db.prepare(`INSERT INTO ontology_lineage
+      (source, target, transformation, timestamp, source_column, target_column)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(
       validated.source,
       validated.target,
       validated.transformation,
-      validated.timestamp
+      validated.timestamp,
+      validated.sourceColumn ?? null,
+      validated.targetColumn ?? null
     );
   }
 
-  getImpactAnalysis(node: string): string[] {
-    const visited = new Set<string>();
-    const queue = [node];
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      if (visited.has(current)) continue;
-      if (current !== node) visited.add(current);
-
-      const targets = this.db.prepare("SELECT target FROM ontology_lineage WHERE source = ?").all(current) as { target: string }[];
-      for (const t of targets) {
-        if (!visited.has(t.target)) {
-          queue.push(t.target);
-        }
+  /**
+   * Edges implied by governed definitions, computed on every call so they never go stale:
+   * object fields read by a metric computation (aggregated property, governed filters) feed the
+   * metric, and an action's edits write into fields of its target type.
+   */
+  private derivedLineage(): LineageRecord[] {
+    const out: LineageRecord[] = [];
+    for (const m of this.listMetrics()) {
+      if (!m.computation) continue;
+      const source = `object:${m.computation.objectType}`;
+      const target = `metric:${m.name}`;
+      const transformation = `metric:${m.computation.aggregation}@v${m.version ?? 1}`;
+      const fields = new Set<string>();
+      if (m.computation.property) fields.add(m.computation.property);
+      for (const w of m.computation.where ?? []) fields.add(w.property);
+      if (fields.size === 0) out.push({ source, target, transformation, timestamp: "", derived: true });
+      for (const f of fields) out.push({ source, target, transformation, timestamp: "", sourceColumn: f, derived: true });
+    }
+    for (const a of this.listActionTypes()) {
+      const source = `action:${a.name}`;
+      const target = `object:${a.targetObjectType}`;
+      const kind = a.kind ?? "update";
+      const transformation = `action:${kind}`;
+      if (kind !== "update") out.push({ source, target, transformation, timestamp: "", derived: true });
+      for (const [prop, param] of Object.entries(a.edits ?? {})) {
+        out.push({ source, target, transformation, timestamp: "", sourceColumn: param, targetColumn: prop, derived: true });
       }
     }
+    return out;
+  }
 
-    return Array.from(visited);
+  /** Stored lineage edges (oldest first), plus derived ones unless includeDerived is false. */
+  listLineage(opts: { node?: string; includeDerived?: boolean } = {}): LineageRecord[] {
+    const rows = this.db.prepare("SELECT * FROM ontology_lineage ORDER BY id").all() as any[];
+    const stored: LineageRecord[] = rows.map((r) => {
+      const e: LineageRecord = { id: Number(r.id), source: r.source, target: r.target, transformation: r.transformation, timestamp: r.timestamp };
+      if (r.source_column != null) e.sourceColumn = r.source_column;
+      if (r.target_column != null) e.targetColumn = r.target_column;
+      if (r.recorded_at != null) e.recordedAt = r.recorded_at;
+      return e;
+    });
+    const all = opts.includeDerived === false ? stored : stored.concat(this.derivedLineage());
+    return opts.node === undefined ? all : all.filter((e) => e.source === opts.node || e.target === opts.node);
+  }
+
+  /**
+   * Breadth-first walk over lineage. A column-level start only follows edges that read that
+   * column (or carry the whole node); each hop continues with the edge's column on the far side.
+   */
+  private walkLineage(node: string, opts: LineageQueryOptions, direction: "down" | "up"): LineageHit[] {
+    const maxDepth = opts.maxDepth ?? 25;
+    if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_LINEAGE_DEPTH) {
+      throw new OntologyValidationError(`maxDepth must be an integer between 1 and ${MAX_LINEAGE_DEPTH}`);
+    }
+    const edges = this.listLineage({ includeDerived: opts.includeDerived });
+    const index = new Map<string, LineageRecord[]>();
+    for (const e of edges) {
+      const key = direction === "down" ? e.source : e.target;
+      const list = index.get(key);
+      if (list) list.push(e); else index.set(key, [e]);
+    }
+    const stateKey = (n: string, c: string | undefined) => `${n}\u0000${c ?? ""}`;
+    const seen = new Set<string>([stateKey(node, opts.column)]);
+    const hits: LineageHit[] = [];
+    let frontier: { node: string; column?: string }[] = [{ node, column: opts.column }];
+    for (let depth = 1; depth <= maxDepth && frontier.length; depth++) {
+      const next: { node: string; column?: string }[] = [];
+      for (const cur of frontier) {
+        for (const e of index.get(cur.node) ?? []) {
+          const near = direction === "down" ? e.sourceColumn : e.targetColumn;
+          if (cur.column !== undefined && near !== undefined && near !== cur.column) continue;
+          const farNode = direction === "down" ? e.target : e.source;
+          const farColumn = direction === "down" ? e.targetColumn : e.sourceColumn;
+          const k = stateKey(farNode, farColumn);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const hit: LineageHit = { node: farNode, depth, via: e };
+          if (farColumn !== undefined) hit.column = farColumn;
+          hits.push(hit);
+          if (hits.length >= MAX_LINEAGE_HITS) return hits;
+          next.push({ node: farNode, column: farColumn });
+        }
+      }
+      frontier = next;
+    }
+    return hits;
+  }
+
+  /** Everything downstream of a node (or one of its fields), with depth and the edge used. */
+  analyzeImpact(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    return this.walkLineage(node, opts, "down");
+  }
+
+  /** Everything upstream of a node (or one of its fields): its sources and transformations. */
+  traceUpstream(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    return this.walkLineage(node, opts, "up");
+  }
+
+  /** Distinct downstream node names (whole-node impact). */
+  getImpactAnalysis(node: string): string[] {
+    const out: string[] = [];
+    for (const h of this.analyzeImpact(node, { maxDepth: MAX_LINEAGE_DEPTH })) {
+      if (h.node !== node && !out.includes(h.node)) out.push(h.node);
+    }
+    return out;
   }
 
   registerActionType(action: ActionType): void {
     const validated = ActionTypeSchema.parse(action);
-    if (!this.getObjectType(validated.targetObjectType)) {
+    const type = this.getObjectType(validated.targetObjectType);
+    if (!type) {
       throw new Error(`Target object type ${validated.targetObjectType} not found in registry`);
     }
+    const problems: string[] = [];
+    const kind = validated.kind ?? "update";
+    for (const [prop, param] of Object.entries(validated.edits ?? {})) {
+      const def = Object.hasOwn(type.properties, prop) ? type.properties[prop] : undefined;
+      const pdef = Object.hasOwn(validated.parameters, param) ? validated.parameters[param] : undefined;
+      if (!def) { problems.push(`edit target ${prop} is not a property of ${type.name}`); continue; }
+      if (!pdef) { problems.push(`edit ${prop} names unknown parameter ${param}`); continue; }
+      if (def.type !== pdef.type) problems.push(`parameter ${param} is ${pdef.type} but ${prop} is ${def.type}`);
+      if (kind === "update" && prop === type.primaryKey) problems.push(`update actions may not edit primary key ${prop}`);
+    }
+    if (kind === "delete" && validated.edits && Object.keys(validated.edits).length) problems.push("delete actions take no edits");
+    if (kind === "create" && !Object.hasOwn(validated.edits ?? {}, type.primaryKey)) problems.push(`create actions must set primary key ${type.primaryKey}`);
+    if (kind === "create" && validated.conditions?.length) problems.push("create actions have no current object to check conditions against");
+    if (validated.conditions?.length) this.filterClauses(type, validated.conditions as PropertyFilter[], problems, [], []);
+    for (const f of validated.policy?.row ?? []) {
+      if (f.actorAttribute === undefined) { this.filterClauses(type, [f as PropertyFilter], problems, [], []); continue; }
+      if (!Object.hasOwn(type.properties, f.property)) problems.push(`policy row filter: ${f.property} is not a property of ${type.name}`);
+      if (!["eq", "ne", "in", "contains"].includes(f.op)) problems.push(`policy row filter on ${f.property}: actorAttribute supports eq, ne, in, contains`);
+    }
+    for (const prop of Object.keys(validated.policy?.columns ?? {})) {
+      if (!Object.hasOwn(type.properties, prop)) problems.push(`policy column ${prop} is not a property of ${type.name}`);
+    }
+    if (problems.length) throw new OntologyValidationError(`Invalid action type ${validated.name}`, problems);
 
+    const spec: Record<string, unknown> = {};
+    for (const key of ["kind", "edits", "conditions", "policy"] as const) {
+      if (validated[key] !== undefined) spec[key] = validated[key];
+    }
     this.db.prepare(`INSERT OR REPLACE INTO ontology_actions 
-      (name, target_object_type, parameters, preconditions, policy_check) 
-      VALUES (?, ?, ?, ?, ?)`).run(
+      (name, target_object_type, parameters, preconditions, policy_check, spec) 
+      VALUES (?, ?, ?, ?, ?, ?)`).run(
       validated.name,
       validated.targetObjectType,
       JSON.stringify(validated.parameters),
       JSON.stringify(validated.preconditions),
-      validated.policyCheck || null
+      validated.policyCheck || null,
+      Object.keys(spec).length ? JSON.stringify(spec) : null
     );
   }
 
@@ -600,8 +902,14 @@ export class OntologyRegistry {
       targetObjectType: row.target_object_type,
       parameters: JSON.parse(row.parameters),
       preconditions: JSON.parse(row.preconditions),
-      policyCheck: row.policy_check || undefined
+      ...(row.policy_check ? { policyCheck: row.policy_check } : {}),
+      ...(row.spec ? JSON.parse(row.spec) : {}),
     };
+  }
+
+  listActionTypes(): ActionType[] {
+    const rows = this.db.prepare("SELECT name FROM ontology_actions ORDER BY name").all() as { name: string }[];
+    return rows.map((r) => this.getActionType(r.name)!);
   }
 
   /** Insert or replace an object instance after validating it against its registered type. */
@@ -799,6 +1107,163 @@ export class OntologyRegistry {
     const hit = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 })
       .find((r) => r.objectType === to.objectType && r.id === to.id);
     return hit?.path;
+  }
+
+  /**
+   * Execute (or, with dryRun, plan) a governed action. Every attempt, including denied and
+   * invalid ones, is appended to the hash-chained audit log. Unknown action types throw.
+   */
+  executeAction(name: string, req: ActionRequest): ActionResult {
+    const action = this.getActionType(name);
+    if (!action) throw new OntologyValidationError(`Action type ${name} not found in registry`);
+    const type = this.getObjectType(action.targetObjectType);
+    if (!type) throw new OntologyValidationError(`Object type ${action.targetObjectType} not found in registry`);
+    const kind = action.kind ?? "update";
+    const dryRun = req.dryRun === true;
+    const actor = req.actor ?? ({} as ActionActor);
+    const params = (req.params ?? {}) as Record<string, unknown>;
+    let targetId = req.targetId === undefined || req.targetId === null ? undefined : String(req.targetId);
+    let before: ObjectValues | undefined;
+    let after: ObjectValues | undefined;
+
+    const finish = (status: ActionStatus, problems: string[] = []): ActionResult => {
+      const changes = { before: before ?? null, after: after ?? null };
+      const audit = this.appendAudit({
+        action: name, objectType: type.name, instanceId: targetId ?? null, params,
+        actor: typeof actor.id === "string" ? actor.id : "", dryRun, status, error: problems.join("; ") || null, changes,
+      });
+      const changed = before || after
+        ? [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
+            .filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k])).sort()
+        : [];
+      return { status, action: name, kind, objectType: type.name, targetId, dryRun, before, after, changedProperties: changed, problems, audit };
+    };
+
+    // 1. Actor and parameters.
+    if (typeof actor.id !== "string" || actor.id === "") return finish("invalid", ["actor.id is required"]);
+    if (typeof params !== "object" || params === null || Array.isArray(params)) return finish("invalid", ["params must be an object"]);
+    const paramProblems: string[] = [];
+    for (const [key, def] of Object.entries(action.parameters)) {
+      const v = params[key];
+      if (v === undefined || v === null) { if (def.required) paramProblems.push(`parameter ${key} is required`); continue; }
+      if (!matchesType(v, def.type)) paramProblems.push(`parameter ${key} must be ${def.type}`);
+    }
+    for (const key of Object.keys(params)) {
+      if (!Object.hasOwn(action.parameters, key)) paramProblems.push(`${key} is not a parameter of ${name}`);
+    }
+    if (paramProblems.length) return finish("invalid", paramProblems);
+
+    // 2. Planned change.
+    const edits: ObjectValues = {};
+    for (const [prop, param] of Object.entries(action.edits ?? {})) {
+      if (params[param] !== undefined && params[param] !== null) edits[prop] = params[param];
+    }
+    if (kind === "create") {
+      const pk = edits[type.primaryKey];
+      if (pk === undefined) return finish("invalid", [`primary key ${type.primaryKey} is required`]);
+      targetId = String(pk);
+      if (this.getObject(type.name, targetId)) return finish("invalid", [`${type.name} ${targetId} already exists`]);
+      after = edits;
+    } else {
+      if (targetId === undefined) return finish("invalid", ["targetId is required"]);
+      before = this.getObject(type.name, targetId);
+      if (!before) return finish("invalid", [`${type.name} ${targetId} not found`]);
+      after = kind === "delete" ? undefined : { ...before, ...edits };
+    }
+
+    // 3. Policy: RBAC, ABAC row filters, column grants.
+    const roles = new Set(Array.isArray(actor.roles) ? actor.roles : []);
+    const policy = action.policy;
+    if (policy?.roles?.length && !policy.roles.some((r) => roles.has(r))) {
+      return finish("denied", [`actor lacks a required role (${policy.roles.join(", ")})`]);
+    }
+    const rowSubject = before ?? after ?? {};
+    for (const f of policy?.row ?? []) {
+      let value = f.value;
+      if (f.actorAttribute !== undefined) {
+        const attrs = actor.attributes ?? {};
+        if (!Object.hasOwn(attrs, f.actorAttribute)) return finish("denied", [`actor attribute ${f.actorAttribute} is missing`]);
+        value = attrs[f.actorAttribute];
+      }
+      if (!matchesFilter(rowSubject, { property: f.property, op: f.op, value })) {
+        return finish("denied", [`row policy ${f.property} ${f.op}${f.actorAttribute ? ` actor.${f.actorAttribute}` : ""} not satisfied`]);
+      }
+    }
+    const touched = kind === "delete" ? Object.keys(before ?? {}) : Object.keys(edits);
+    for (const prop of touched) {
+      const allowed = policy?.columns?.[prop];
+      if (allowed && !allowed.some((r) => roles.has(r))) return finish("denied", [`actor may not write ${prop}`]);
+    }
+
+    // 4. Executable preconditions on the current object.
+    const failed = (action.conditions ?? []).filter((c) => !matchesFilter(before ?? {}, c as PropertyFilter));
+    if (failed.length) return finish("precondition_failed", failed.map((c) => `${c.property} ${c.op} ${JSON.stringify(c.value)} not met`));
+
+    // 5. Validate the resulting object.
+    if (after) {
+      const problems = validateObjectValues(type, after);
+      if (problems.length) return finish("invalid", problems);
+      if (type.deprecation.deprecated) return finish("invalid", [`object type ${type.name} is deprecated`]);
+    }
+    if (dryRun) return finish("planned");
+
+    // 6. Commit the change and its audit entry atomically.
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (kind === "delete") {
+        this.db.prepare(`DELETE FROM ontology_link_instances WHERE
+          (source_id = ? AND link_name IN (SELECT name FROM ontology_links WHERE source_type = ?)) OR
+          (target_id = ? AND link_name IN (SELECT name FROM ontology_links WHERE target_type = ?))`).run(targetId!, type.name, targetId!, type.name);
+        this.db.prepare("DELETE FROM ontology_instances WHERE object_type = ? AND instance_id = ?").run(type.name, targetId!);
+      } else {
+        this.upsertObject(type.name, after!);
+      }
+      const result = finish("applied");
+      this.db.exec("COMMIT");
+      return result;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  private appendAudit(e: {
+    action: string; objectType: string; instanceId: string | null; params: unknown; actor: string;
+    dryRun: boolean; status: ActionStatus; error: string | null; changes: unknown;
+  }): AuditRef {
+    const prev = (this.db.prepare("SELECT hash FROM ontology_action_audit ORDER BY id DESC LIMIT 1").get() as { hash: string } | undefined)?.hash ?? AUDIT_GENESIS;
+    const ts = new Date().toISOString();
+    const params = JSON.stringify(e.params ?? null);
+    const changes = JSON.stringify(e.changes ?? null);
+    const hash = auditDigest(prev, ts, e.action, e.objectType, e.instanceId, params, e.actor, e.dryRun, e.status, e.error, changes);
+    const res = this.db.prepare(`INSERT INTO ontology_action_audit
+      (action_name, target_object_type, instance_id, parameters, actor, dry_run, status, error_message, hash, prev_hash, timestamp, changes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(e.action, e.objectType, e.instanceId, params, e.actor, e.dryRun ? 1 : 0, e.status, e.error, hash, prev, ts, changes);
+    return { seq: Number(res.lastInsertRowid), hash, prevHash: prev };
+  }
+
+  listActionAudit(opts: { afterSeq?: number; limit?: number; action?: string } = {}): AuditEntry[] {
+    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 100), 1), MAX_SEARCH_LIMIT);
+    const rows = this.db.prepare(`SELECT * FROM ontology_action_audit WHERE id > ? AND (? IS NULL OR action_name = ?) ORDER BY id LIMIT ?`)
+      .all(Math.trunc(opts.afterSeq ?? 0), opts.action ?? null, opts.action ?? null, limit) as any[];
+    return rows.map((r) => ({
+      seq: r.id, timestamp: r.timestamp, action: r.action_name, objectType: r.target_object_type, instanceId: r.instance_id ?? undefined,
+      params: JSON.parse(r.parameters), actor: r.actor, dryRun: r.dry_run === 1, status: r.status, error: r.error_message ?? undefined,
+      changes: r.changes ? JSON.parse(r.changes) : null, prevHash: r.prev_hash, hash: r.hash,
+    }));
+  }
+
+  /** Recompute the audit hash chain; reports the first entry whose hash or link does not match. */
+  verifyActionAudit(): { ok: true; entries: number; head: string } | { ok: false; brokenAt: number } {
+    let prev = AUDIT_GENESIS;
+    const rows = this.db.prepare("SELECT * FROM ontology_action_audit ORDER BY id").all() as any[];
+    for (const r of rows) {
+      const expected = auditDigest(prev, r.timestamp, r.action_name, r.target_object_type, r.instance_id ?? null, r.parameters, r.actor,
+        r.dry_run === 1, r.status, r.error_message ?? null, r.changes ?? "null");
+      if (r.prev_hash !== prev || r.hash !== expected) return { ok: false, brokenAt: r.id };
+      prev = r.hash;
+    }
+    return { ok: true, entries: rows.length, head: prev };
   }
 
   close(): void {
