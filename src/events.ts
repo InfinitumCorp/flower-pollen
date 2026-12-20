@@ -17,10 +17,14 @@ bus.setMaxListeners(0);
 let pending: LedgerEvent[] = [];
 
 function emit(e: LedgerEvent) {
-  try {
-    bus.emit('event', e);
-  } catch {
-    // a faulty subscriber must never affect the write path
+  // EventEmitter.emit stops at the first listener that throws, which would starve the subscribers
+  // after it. Call each one separately: a faulty subscriber must never affect the write path or others.
+  for (const fn of bus.listeners('event') as ((e: LedgerEvent) => void)[]) {
+    try {
+      fn(e);
+    } catch {
+      // ignored
+    }
   }
 }
 
