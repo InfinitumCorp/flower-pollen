@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { type DB, type Row, all, one, run, now, tx } from '../db.ts';
+import { type DB, type Row, all, one, run, now, tx, safeLimit } from '../db.ts';
 import { record } from '../ledger.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { getAircraftRow, raiseAlert } from './fleet.ts';
@@ -218,7 +218,7 @@ export function listVoxels(db: DB, id: string, limit: number) {
   mapRow(db, id);
   return all(db,
     `SELECT ix, iy, iz, log_odds FROM occupancy_voxels WHERE map_id = ? AND log_odds >= 0.4
-     ORDER BY log_odds DESC LIMIT ?`, id, limit).map((r) => ({
+     ORDER BY log_odds DESC LIMIT ?`, id, safeLimit(limit)).map((r) => ({
     ix: r.ix, iy: r.iy, iz: r.iz, logOdds: r.log_odds, probability: probability(r.log_odds),
   }));
 }

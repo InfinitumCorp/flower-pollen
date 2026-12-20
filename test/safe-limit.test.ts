@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openDb, safeLimit } from '../src/db.ts';
 import { listCommands } from '../src/commands.ts';
 import { track } from '../src/domain/fleet.ts';
+import { listVoxels } from '../src/domain/maps.ts';
 
 test('safeLimit clamps to a whole number >= 0', () => {
   assert.equal(safeLimit(-1), 0);
@@ -24,4 +25,14 @@ test('listCommands and track never treat a negative limit as unlimited', () => {
   assert.equal(track(db, 'a1', undefined, 2).length, 2);
   assert.deepEqual(listCommands(db, 'st', 0, -1), []);
   assert.equal(listCommands(db, 'st', 0, 2).length, 2);
+});
+
+test('listVoxels never treats a negative limit as unlimited', () => {
+  const db = openDb();
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.prepare("INSERT INTO occupancy_maps (id, name, origin_lat, origin_lon, origin_alt_m, resolution_m, created_at) VALUES ('m1','m',0,0,0,1,'t')").run();
+  const ins = db.prepare('INSERT INTO occupancy_voxels (map_id, ix, iy, iz, log_odds) VALUES (?,?,?,?,?)');
+  for (let i = 0; i < 3; i++) ins.run('m1', i, 0, 0, 1);
+  assert.deepEqual(listVoxels(db, 'm1', -1), []);
+  assert.equal(listVoxels(db, 'm1', 2).length, 2);
 });
