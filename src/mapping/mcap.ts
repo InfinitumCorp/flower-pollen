@@ -65,6 +65,8 @@ export interface McapRecord { opcode: number; data: Buffer }
 
 /** Walk records between the leading and trailing magic. Throws if the magic is wrong. */
 export function readMcapRecords(file: Buffer): McapRecord[] {
+  // Leading and trailing magic must be distinct, so a shorter file (e.g. a lone 8-byte magic) is truncated.
+  if (file.length < 16) throw new RangeError('MCAP file too short');
   if (!file.subarray(0, 8).equals(MCAP_MAGIC) || !file.subarray(file.length - 8).equals(MCAP_MAGIC)) {
     throw new RangeError('MCAP magic missing');
   }

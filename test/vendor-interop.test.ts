@@ -44,3 +44,10 @@ test('map mcap download is a local log and does not approve a mission', async ()
   assert.ok(Array.isArray(body.reports));
   await app.close();
 });
+
+test('readMcapRecords rejects files too short to hold both magics with RangeError', () => {
+  for (const bad of [Buffer.alloc(0), Buffer.from(MCAP_MAGIC), Buffer.concat([MCAP_MAGIC, MCAP_MAGIC.subarray(0, 4)])]) {
+    assert.throws(() => readMcapRecords(bad), RangeError);
+  }
+  assert.deepEqual(readMcapRecords(Buffer.concat([MCAP_MAGIC, MCAP_MAGIC])), []);
+});
