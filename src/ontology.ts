@@ -368,6 +368,22 @@ export class OntologyRegistry {
       throw new Error(`Target object type ${validated.targetType} not found in registry`);
     }
 
+    const prior = this.getLinkType(validated.name);
+    if (prior) {
+      const used = this.db.prepare("SELECT COUNT(*) AS n FROM ontology_link_instances WHERE link_name = ?").get(validated.name) as { n: number | bigint };
+      if (Number(used.n) > 0) {
+        if (prior.sourceType !== validated.sourceType || prior.targetType !== validated.targetType) {
+          throw new OntologyValidationError(`Link type ${validated.name} has instances; its source/target types cannot change`);
+        }
+        const singleTarget = validated.cardinality === "one-to-one" || validated.cardinality === "many-to-one";
+        const singleSource = validated.cardinality === "one-to-one" || validated.cardinality === "one-to-many";
+        const bad = (col: string) => this.db.prepare(`SELECT 1 FROM ontology_link_instances WHERE link_name = ? GROUP BY ${col} HAVING COUNT(*) > 1 LIMIT 1`).get(validated.name);
+        if ((singleTarget && bad("source_id")) || (singleSource && bad("target_id"))) {
+          throw new OntologyValidationError(`Existing ${validated.name} instances violate cardinality ${validated.cardinality}`);
+        }
+      }
+    }
+
     this.db.prepare(`INSERT OR REPLACE INTO ontology_links 
       (name, source_type, target_type, cardinality, description) 
       VALUES (?, ?, ?, ?, ?)`).run(

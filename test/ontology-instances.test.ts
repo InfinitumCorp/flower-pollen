@@ -150,3 +150,25 @@ test("objects and links survive closing and reopening a file-backed registry", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("re-registering a link type cannot orphan or violate existing link instances", () => {
+  const r = seeded();
+  r.upsertObject("Station", { id: "s1", name: "A" });
+  r.upsertObject("Aircraft", { id: "a1", battery: 90 });
+  r.upsertObject("Aircraft", { id: "a2", battery: 50 });
+  r.linkObjects("station_aircraft", "s1", "a1");
+  r.linkObjects("station_aircraft", "s1", "a2");
+
+  assert.throws(
+    () => r.registerLinkType({ name: "station_aircraft", sourceType: "Aircraft", targetType: "Station", cardinality: "one-to-many" }),
+    OntologyValidationError,
+  );
+  // s1 has two targets, so many-to-one / one-to-one would be violated
+  assert.throws(
+    () => r.registerLinkType({ name: "station_aircraft", sourceType: "Station", targetType: "Aircraft", cardinality: "one-to-one" }),
+    OntologyValidationError,
+  );
+  // compatible relaxation and description update still work
+  r.registerLinkType({ name: "station_aircraft", sourceType: "Station", targetType: "Aircraft", cardinality: "many-to-many", description: "ok" });
+  assert.equal(r.getLinkType("station_aircraft")?.cardinality, "many-to-many");
+});
