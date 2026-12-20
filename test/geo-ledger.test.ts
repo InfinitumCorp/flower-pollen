@@ -93,3 +93,9 @@ test('coverageCells is deterministic and treats closed and open rings alike', ()
   assert.deepEqual(closed, open);
   assert.deepEqual(coverageCells(square, [], 100), open);
 });
+
+test('normalizeRing rejects rings that wrap the antimeridian', () => {
+  const wrap: Ring = [[179.999, 0], [-179.999, 0], [-179.999, 0.001], [179.999, 0.001]];
+  assert.throws(() => normalizeRing(wrap), /antimeridian/);
+  assert.throws(() => coverageCells(wrap, [], 10), /antimeridian/);
+});

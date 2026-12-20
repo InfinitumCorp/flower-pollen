@@ -109,6 +109,10 @@ export function normalizeRing(ring: Ring): Ring {
   for (const [lon, lat] of open) {
     if (!(lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90)) throw new RangeError('invalid coordinate');
   }
+  // Edges are planar in lon/lat, so an edge spanning >180° of longitude means the ring wraps the antimeridian.
+  if (open.some(([lon], i) => Math.abs(lon - open[(i + 1) % open.length][0]) > 180)) {
+    throw new RangeError('polygon crossing the antimeridian is not supported');
+  }
   if (areaM2(open) < 1) throw new RangeError('polygon has no area');
   return open;
 }
