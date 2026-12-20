@@ -175,3 +175,19 @@ test("a governed computation cannot be erased by re-registering the metric witho
   assert.strictEqual(r.computeMetric(avgBattery.name).groups[0].value, 51.25);
   r.close();
 });
+
+test("registerMetric refuses new or changed computations on a deprecated object type", () => {
+  const r = fleet();
+  r.registerMetric(avgBattery);
+  r.registerObjectType({ ...aircraft, schemaVersion: 2, deprecation: { deprecated: true, message: "retired" } });
+  assert.throws(
+    () => r.registerMetric({ ...avgBattery, name: "fleet_max_battery", computation: { objectType: "Aircraft", aggregation: "max", property: "battery" } }),
+    /deprecated object type Aircraft/,
+  );
+  assert.throws(
+    () => r.registerMetric({ ...avgBattery, version: 2, computation: { objectType: "Aircraft", aggregation: "min", property: "battery" } }),
+    /deprecated object type Aircraft/,
+  );
+  // Unchanged re-registration (e.g. description edit) is still allowed.
+  r.registerMetric({ ...avgBattery, description: "still fine" });
+});

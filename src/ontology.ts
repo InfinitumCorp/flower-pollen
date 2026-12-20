@@ -449,6 +449,10 @@ export class OntologyRegistry {
       this.validateComputation(validated.name, comp);
       version = validated.version ?? 1;
       const prev = this.getMetric(validated.name);
+      if (this.getObjectType(comp.objectType)?.deprecation.deprecated
+        && (!prev?.computation || JSON.stringify(prev.computation) !== JSON.stringify(comp))) {
+        throw new OntologyValidationError(`Metric ${validated.name} targets deprecated object type ${comp.objectType}; new or changed governed computations are refused`);
+      }
       if (prev?.computation) {
         const prevVersion = prev.version ?? 1;
         const same = JSON.stringify(prev.computation) === JSON.stringify(comp);
