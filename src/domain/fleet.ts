@@ -280,6 +280,7 @@ export function listAlerts(db: DB, openOnly: boolean) {
 }
 
 export function acknowledgeAlert(db: DB, actor: string, id: number) {
+  if (!Number.isInteger(id) || id < 1) throw badRequest('alert id must be a positive integer');
   return tx(db, () => {
     const res = run(db, 'UPDATE alerts SET acknowledged_by = ?, acknowledged_at = ? WHERE id = ? AND acknowledged_at IS NULL', actor, now(), id);
     if (res.changes === 0) throw notFound('open alert');
@@ -313,6 +314,7 @@ export const listFirmware = (db: DB) =>
 /** Station reports an installed firmware image; it must match an attested release hash. */
 export function reportFirmwareInstall(db: DB, actor: string, aircraftId: string, version: string, sha256: string) {
   assertSha256(sha256);
+  if (typeof version !== 'string' || version.trim() === '' || version.length > 64) throw badRequest('version must be a non-empty string of at most 64 characters');
   // Quarantine must be committed even though the request fails, so the error is thrown after the transaction.
   const result = tx(db, () => {
     const a = getAircraftRow(db, aircraftId);

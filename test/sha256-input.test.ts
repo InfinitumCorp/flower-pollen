@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
-import { attestFirmware, recordCapture, reportFirmwareInstall, listFirmware, transitionAircraft, setMaintenance } from '../src/domain/fleet.ts';
+import { attestFirmware, recordCapture, reportFirmwareInstall, acknowledgeAlert, listFirmware, transitionAircraft, setMaintenance } from '../src/domain/fleet.ts';
 
 const bad = ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), '0'.repeat(63)];
 
@@ -43,5 +43,15 @@ test('setMaintenance rejects an unknown action instead of silently exiting maint
   const db = openDb();
   for (const action of ['bogus', undefined, 'ENTER']) {
     assert.throws(() => setMaintenance(db, { role: 'operator' }, 'x', 'a', action as any), /action must be/);
+  }
+});
+
+test('reportFirmwareInstall rejects invalid version and acknowledgeAlert rejects invalid id', () => {
+  const db = openDb();
+  for (const v of ['', '  ', undefined, 5, 'v'.repeat(65)]) {
+    assert.throws(() => reportFirmwareInstall(db, 'x', 'a', v as any, 'a'.repeat(64)), /version must be/);
+  }
+  for (const id of [NaN, 1.5, 0, -1, '1', undefined]) {
+    assert.throws(() => acknowledgeAlert(db, 'x', id as any), /alert id must be/);
   }
 });
