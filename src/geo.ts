@@ -24,7 +24,7 @@ export function haversineM([lon1, lat1]: LonLat, [lon2, lat2]: LonLat): number {
   const dLat = (lat2 - lat1) * toRad;
   const dLon = (lon2 - lon1) * toRad;
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
 /** Rough polygon area in m² via a local equirectangular projection (fine for mission-sized areas). */

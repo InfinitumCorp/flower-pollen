@@ -116,3 +116,10 @@ test('pointInRing treats open and closed rings alike and excludes outside points
     assert.equal(pointInRing([0.5, -0.1], ring), false);
   }
 });
+
+test('haversineM is finite for antipodal points', () => {
+  for (const b of [[180, 0], [0, 90], [-179.9999999, 0.0000001]] as [number, number][]) {
+    assert.ok(Number.isFinite(haversineM([0, 0], b)));
+  }
+  assert.ok(Math.abs(haversineM([0, 0], [180, 0]) - Math.PI * 6_371_000) < 1);
+});
