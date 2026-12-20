@@ -29,6 +29,7 @@ export function haversineM([lon1, lat1]: LonLat, [lon2, lat2]: LonLat): number {
 
 /** Rough polygon area in m² via a local equirectangular projection (fine for mission-sized areas). */
 export function areaM2(ring: Ring): number {
+  if (ring.length < 3) return 0; // no area, and the mean latitude below would be 0/0 = NaN
   const lat0 = ring.reduce((s, p) => s + p[1], 0) / ring.length;
   const kx = M_PER_DEG_LON_EQ * Math.cos((lat0 * Math.PI) / 180);
   let sum = 0;

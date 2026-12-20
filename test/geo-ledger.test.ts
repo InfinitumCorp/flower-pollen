@@ -139,3 +139,9 @@ test('ledger list pages by seq, round-trips payloads and links entries; empty le
   db.exec('DELETE FROM ledger WHERE seq = 2');
   assert.deepEqual(verify(db), { ok: false, brokenAt: 3 });
 });
+
+test('areaM2 is 0 (not NaN) for degenerate rings', () => {
+  assert.equal(areaM2([]), 0);
+  assert.equal(areaM2([[10, 10]]), 0);
+  assert.equal(areaM2([[10, 10], [11, 11]]), 0);
+});
