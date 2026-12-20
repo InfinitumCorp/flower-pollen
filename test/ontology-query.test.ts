@@ -105,6 +105,11 @@ test("searchObjects refuses undeclared properties, mistyped values and bad pagin
   assert.throws(() => r.searchObjects("Ghost"), /Ghost not found/);
 });
 
+test("traverse refuses an unknown direction instead of silently using both", () => {
+  const r = fleet();
+  assert.throws(() => r.traverse("Station", "s1", { direction: "sideways" as any }), /direction must be/);
+});
+
 test("traverse walks multiple hops with a depth limit and shortest paths", () => {
   const r = fleet();
   const one = r.traverse("Station", "s1", { maxDepth: 1 });
