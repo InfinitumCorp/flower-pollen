@@ -26,6 +26,9 @@ export const stationView = (r: Row) => ({
 });
 
 export function createStation(db: DB, actor: string, input: StationInput) {
+  if (!Number.isFinite(input.lat) || input.lat < -90 || input.lat > 90) throw badRequest('lat must be between -90 and 90');
+  if (!Number.isFinite(input.lon) || input.lon < -180 || input.lon > 180) throw badRequest('lon must be between -180 and 180');
+  if (!Number.isInteger(input.bayCount) || input.bayCount < 1 || input.bayCount > 1024) throw badRequest('bayCount must be an integer 1..1024');
   return tx(db, () => {
     if (one(db, 'SELECT 1 FROM stations WHERE callsign = ?', input.callsign)) throw conflict('callsign already in use');
     const id = randomUUID();
