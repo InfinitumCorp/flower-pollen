@@ -56,6 +56,7 @@ const hexAreaM2 = (res: number, at?: LonLat) =>
 
 /** The H3 resolution whose hexagon size (√area) at `at` is closest to `cellSizeM` on a log scale. */
 export function h3ResolutionFor(cellSizeM: number, at?: LonLat): number {
+  if (!Number.isFinite(cellSizeM) || cellSizeM <= 0) throw new RangeError('cell size must be a positive number');
   let best = H3_MIN_RES;
   let bestErr = Infinity;
   for (let res = H3_MIN_RES; res <= H3_MAX_RES; res++) {

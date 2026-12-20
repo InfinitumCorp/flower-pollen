@@ -25,6 +25,13 @@ test('h3ResolutionFor picks the hexagon size nearest the requested cell size', (
   assert.equal(h3ResolutionFor(106, [0.0045, 0.0045]), 10); // res 10 cells near 0,0 are ≈ 106 m
 });
 
+test('h3ResolutionFor and coverageCells refuse non-positive or non-finite cell sizes', () => {
+  for (const bad of [0, -5, NaN, Infinity]) {
+    assert.throws(() => h3ResolutionFor(bad), RangeError);
+    assert.throws(() => coverageCells(square, [], bad), RangeError);
+  }
+});
+
 test('coverageCells tiles the area with H3 hexagons and excludes no-go zones', () => {
   const { res, cells: all } = coverageCells(square, [], 100);
   assert.equal(res, 10);
