@@ -12,6 +12,15 @@ test('createStation rejects impossible coordinates and bay counts', () => {
   assert.ok(createStation(db, 'x', base));
 });
 
+test('createStation rejects blank callsigns and unknown kinds with a clear error', () => {
+  const db = openDb();
+  const base = { callsign: 'S9', kind: 'fixed' as const, lat: 0, lon: 0, bayCount: 4 };
+  for (const callsign of ['', '   ', 'x'.repeat(65)]) {
+    assert.throws(() => createStation(db, 'x', { ...base, callsign }), /callsign must be/);
+  }
+  assert.throws(() => createStation(db, 'x', { ...base, kind: 'mobile' as never }), /kind must be/);
+});
+
 test('recordCapture rejects invalid byte counts before touching the db', () => {
   const db = openDb();
   const input = { aircraftId: 'a', stationId: 's', uri: 'https://x/y', sha256: '0'.repeat(64) };

@@ -31,6 +31,8 @@ const assertSha256 = (v: unknown) => {
 };
 
 export function createStation(db: DB, actor: string, input: StationInput) {
+  if (typeof input.callsign !== 'string' || input.callsign.trim() === '' || input.callsign.length > 64) throw badRequest('callsign must be a non-empty string of at most 64 characters');
+  if (input.kind !== 'fixed' && input.kind !== 'portable') throw badRequest("kind must be 'fixed' or 'portable'");
   if (!Number.isFinite(input.lat) || input.lat < -90 || input.lat > 90) throw badRequest('lat must be between -90 and 90');
   if (!Number.isFinite(input.lon) || input.lon < -180 || input.lon > 180) throw badRequest('lon must be between -180 and 180');
   if (!Number.isInteger(input.bayCount) || input.bayCount < 1 || input.bayCount > 1024) throw badRequest('bayCount must be an integer 1..1024');
