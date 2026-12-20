@@ -860,6 +860,7 @@ export class OntologyRegistry {
     if (opts.direction !== undefined && opts.direction !== "out" && opts.direction !== "in" && opts.direction !== "both") {
       throw new OntologyValidationError('direction must be "out", "in" or "both"');
     }
+    if (opts.links !== undefined && !Array.isArray(opts.links)) throw new OntologyValidationError("links must be an array of link type names");
     for (const l of opts.links ?? []) if (!this.getLinkType(l)) throw new OntologyValidationError(`Link type ${l} not found in registry`);
     if (!this.getObject(typeName, id)) throw new OntologyValidationError(`${typeName} ${id} not found`);
     const allowed = opts.links ? new Set(opts.links) : undefined;
@@ -888,6 +889,7 @@ export class OntologyRegistry {
 
   /** Shortest link path between two objects within maxDepth hops, or undefined if none. */
   findPath(from: { objectType: string; id: string }, to: { objectType: string; id: string }, opts: Omit<TraverseOptions, "maxNodes"> = {}): PathStep[] | undefined {
+    if (from === null || typeof from !== "object" || to === null || typeof to !== "object") throw new OntologyValidationError("path endpoints must be objects");
     const reachable = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 });
     if (from.objectType === to.objectType && from.id === to.id) return [];
     const hit = reachable.find((r) => r.objectType === to.objectType && r.id === to.id);

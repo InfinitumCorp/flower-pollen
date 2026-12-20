@@ -155,6 +155,14 @@ test("findPath validates the start object and options even when from equals to",
   assert.throws(() => r.findPath(s1, s1, { maxDepth: 0 }), /maxDepth must be/);
 });
 
+test("traverse and findPath refuse malformed links and endpoints", () => {
+  const r = fleet();
+  const s1 = { objectType: "Station", id: "s1" };
+  assert.throws(() => r.traverse("Station", "s1", { links: "x" as unknown as string[] }), /links must be an array/);
+  assert.throws(() => r.findPath(null as unknown as typeof s1, s1), /path endpoints must be objects/);
+  assert.throws(() => r.findPath(s1, undefined as unknown as typeof s1), /path endpoints must be objects/);
+});
+
 test("search and traversal work after reopening a file-backed registry", () => {
   const dir = mkdtempSync(join(tmpdir(), "ontology-query-"));
   try {
