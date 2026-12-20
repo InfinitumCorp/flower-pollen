@@ -83,6 +83,15 @@ test("OntologyRegistry: link types, cardinality and validation", () => {
 
 test("OntologyRegistry: governed metrics, lineage and impact analysis", () => {
   const registry = new OntologyRegistry();
+  // Lineage endpoints of kind object: must name a registered object type.
+  registry.registerObjectType({
+    name: "Aircraft",
+    primaryKey: "id",
+    properties: { id: { name: "id", type: "string", required: true } },
+    schemaVersion: 1,
+    metadata: {},
+    deprecation: { deprecated: false },
+  });
 
   const metric: MetricDefinition = {
     name: "FleetAverageBattery",

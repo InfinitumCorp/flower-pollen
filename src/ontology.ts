@@ -71,13 +71,52 @@ export const MetricDefinitionSchema = z.object({
 });
 export type MetricDefinition = z.infer<typeof MetricDefinitionSchema>;
 
+/**
+ * One lineage edge. Nodes are "kind:name" strings (table:raw_telemetry, object:Aircraft,
+ * metric:fleet_avg_battery, agent:dispatch-bot, ...). object:/metric: nodes are checked against
+ * the registry. sourceColumn/targetColumn make the edge field-level; an edge without a column
+ * carries the whole node, so it propagates every field.
+ */
 export const LineageEdgeSchema = z.object({
   source: z.string().min(1),
   target: z.string().min(1),
   transformation: z.string().min(1),
   timestamp: z.string().min(1),
+  sourceColumn: z.string().min(1).optional(),
+  targetColumn: z.string().min(1).optional(),
 });
 export type LineageEdge = z.infer<typeof LineageEdgeSchema>;
+
+/** A stored or derived lineage edge as returned by listLineage. */
+export interface LineageRecord extends LineageEdge {
+  /** Row id of a stored edge; absent for derived edges. */
+  id?: number;
+  /** When the registry recorded the edge (audit time, set by the database). */
+  recordedAt?: string;
+  /** True for edges computed from metric computations and action edits. */
+  derived?: boolean;
+}
+
+export interface LineageQueryOptions {
+  /** Start from one field of the node instead of the whole node. */
+  column?: string;
+  /** Hops to follow (default 25, max MAX_LINEAGE_DEPTH). */
+  maxDepth?: number;
+  /** Include edges derived from metric computations and action edits (default true). */
+  includeDerived?: boolean;
+}
+
+/** A node (optionally one of its fields) reached by impact analysis or an upstream trace. */
+export interface LineageHit {
+  node: string;
+  column?: string;
+  depth: number;
+  /** The edge through which the node was first reached. */
+  via: LineageRecord;
+}
+
+export const MAX_LINEAGE_DEPTH = 50;
+const MAX_LINEAGE_HITS = 10000;
 
 const FilterSpecSchema = z.object({
   property: z.string().min(1),
@@ -147,7 +186,10 @@ CREATE TABLE IF NOT EXISTS ontology_lineage (
   source TEXT NOT NULL,
   target TEXT NOT NULL,
   transformation TEXT NOT NULL,
-  timestamp TEXT NOT NULL
+  timestamp TEXT NOT NULL,
+  source_column TEXT,
+  target_column TEXT,
+  recorded_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS ontology_actions (
@@ -418,6 +460,11 @@ export class OntologyRegistry {
     if (!actionCols.has("spec")) this.db.exec("ALTER TABLE ontology_actions ADD COLUMN spec TEXT");
     const auditCols = new Set((this.db.prepare("PRAGMA table_info(ontology_action_audit)").all() as { name: string }[]).map((c) => c.name));
     if (!auditCols.has("changes")) this.db.exec("ALTER TABLE ontology_action_audit ADD COLUMN changes TEXT");
+    const lineageCols = new Set((this.db.prepare("PRAGMA table_info(ontology_lineage)").all() as { name: string }[]).map((c) => c.name));
+    if (!lineageCols.has("source_column")) this.db.exec("ALTER TABLE ontology_lineage ADD COLUMN source_column TEXT");
+    if (!lineageCols.has("target_column")) this.db.exec("ALTER TABLE ontology_lineage ADD COLUMN target_column TEXT");
+    // ALTER TABLE cannot add a column with a non-constant default; legacy rows keep NULL.
+    if (!lineageCols.has("recorded_at")) this.db.exec("ALTER TABLE ontology_lineage ADD COLUMN recorded_at TEXT");
     this.db.exec(AUDIT_IMMUTABLE);
   }
 
@@ -655,36 +702,150 @@ export class OntologyRegistry {
     };
   }
 
+  /** Check an object:/metric: lineage endpoint against the registry. Other kinds are free-form. */
+  private checkLineageNode(node: string, column: string | undefined, side: string, problems: string[]): void {
+    const sep = node.indexOf(":");
+    if (sep <= 0 || sep === node.length - 1) {
+      problems.push(`${side} ${node} must look like kind:name`);
+      return;
+    }
+    const kind = node.slice(0, sep);
+    const name = node.slice(sep + 1);
+    if (kind === "object") {
+      const type = this.getObjectType(name);
+      if (!type) problems.push(`${side} object type ${name} not found in registry`);
+      else if (column !== undefined && !Object.hasOwn(type.properties, column)) problems.push(`${side} column ${column} is not a property of ${name}`);
+    } else if (kind === "metric") {
+      if (!this.getMetric(name)) problems.push(`${side} metric ${name} not found in registry`);
+      if (column !== undefined) problems.push(`${side} metric nodes have no columns`);
+    }
+  }
+
   addLineageEdge(edge: LineageEdge): void {
     const validated = LineageEdgeSchema.parse(edge);
-    this.db.prepare(`INSERT INTO ontology_lineage 
-      (source, target, transformation, timestamp) 
-      VALUES (?, ?, ?, ?)`).run(
+    const problems: string[] = [];
+    this.checkLineageNode(validated.source, validated.sourceColumn, "source", problems);
+    this.checkLineageNode(validated.target, validated.targetColumn, "target", problems);
+    if (Number.isNaN(Date.parse(validated.timestamp))) problems.push(`timestamp ${validated.timestamp} is not a date`);
+    if (validated.source === validated.target && validated.sourceColumn === validated.targetColumn) problems.push("an edge cannot point at itself");
+    if (problems.length) throw new OntologyValidationError(`Invalid lineage edge ${validated.source} -> ${validated.target}`, problems);
+    this.db.prepare(`INSERT INTO ontology_lineage
+      (source, target, transformation, timestamp, source_column, target_column)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(
       validated.source,
       validated.target,
       validated.transformation,
-      validated.timestamp
+      validated.timestamp,
+      validated.sourceColumn ?? null,
+      validated.targetColumn ?? null
     );
   }
 
-  getImpactAnalysis(node: string): string[] {
-    const visited = new Set<string>();
-    const queue = [node];
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      if (visited.has(current)) continue;
-      if (current !== node) visited.add(current);
-
-      const targets = this.db.prepare("SELECT target FROM ontology_lineage WHERE source = ?").all(current) as { target: string }[];
-      for (const t of targets) {
-        if (!visited.has(t.target)) {
-          queue.push(t.target);
-        }
+  /**
+   * Edges implied by governed definitions, computed on every call so they never go stale:
+   * object fields read by a metric computation (aggregated property, governed filters) feed the
+   * metric, and an action's edits write into fields of its target type.
+   */
+  private derivedLineage(): LineageRecord[] {
+    const out: LineageRecord[] = [];
+    for (const m of this.listMetrics()) {
+      if (!m.computation) continue;
+      const source = `object:${m.computation.objectType}`;
+      const target = `metric:${m.name}`;
+      const transformation = `metric:${m.computation.aggregation}@v${m.version ?? 1}`;
+      const fields = new Set<string>();
+      if (m.computation.property) fields.add(m.computation.property);
+      for (const w of m.computation.where ?? []) fields.add(w.property);
+      if (fields.size === 0) out.push({ source, target, transformation, timestamp: "", derived: true });
+      for (const f of fields) out.push({ source, target, transformation, timestamp: "", sourceColumn: f, derived: true });
+    }
+    for (const a of this.listActionTypes()) {
+      const source = `action:${a.name}`;
+      const target = `object:${a.targetObjectType}`;
+      const kind = a.kind ?? "update";
+      const transformation = `action:${kind}`;
+      if (kind !== "update") out.push({ source, target, transformation, timestamp: "", derived: true });
+      for (const [prop, param] of Object.entries(a.edits ?? {})) {
+        out.push({ source, target, transformation, timestamp: "", sourceColumn: param, targetColumn: prop, derived: true });
       }
     }
+    return out;
+  }
 
-    return Array.from(visited);
+  /** Stored lineage edges (oldest first), plus derived ones unless includeDerived is false. */
+  listLineage(opts: { node?: string; includeDerived?: boolean } = {}): LineageRecord[] {
+    const rows = this.db.prepare("SELECT * FROM ontology_lineage ORDER BY id").all() as any[];
+    const stored: LineageRecord[] = rows.map((r) => {
+      const e: LineageRecord = { id: Number(r.id), source: r.source, target: r.target, transformation: r.transformation, timestamp: r.timestamp };
+      if (r.source_column != null) e.sourceColumn = r.source_column;
+      if (r.target_column != null) e.targetColumn = r.target_column;
+      if (r.recorded_at != null) e.recordedAt = r.recorded_at;
+      return e;
+    });
+    const all = opts.includeDerived === false ? stored : stored.concat(this.derivedLineage());
+    return opts.node === undefined ? all : all.filter((e) => e.source === opts.node || e.target === opts.node);
+  }
+
+  /**
+   * Breadth-first walk over lineage. A column-level start only follows edges that read that
+   * column (or carry the whole node); each hop continues with the edge's column on the far side.
+   */
+  private walkLineage(node: string, opts: LineageQueryOptions, direction: "down" | "up"): LineageHit[] {
+    const maxDepth = opts.maxDepth ?? 25;
+    if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_LINEAGE_DEPTH) {
+      throw new OntologyValidationError(`maxDepth must be an integer between 1 and ${MAX_LINEAGE_DEPTH}`);
+    }
+    const edges = this.listLineage({ includeDerived: opts.includeDerived });
+    const index = new Map<string, LineageRecord[]>();
+    for (const e of edges) {
+      const key = direction === "down" ? e.source : e.target;
+      const list = index.get(key);
+      if (list) list.push(e); else index.set(key, [e]);
+    }
+    const stateKey = (n: string, c: string | undefined) => `${n}\u0000${c ?? ""}`;
+    const seen = new Set<string>([stateKey(node, opts.column)]);
+    const hits: LineageHit[] = [];
+    let frontier: { node: string; column?: string }[] = [{ node, column: opts.column }];
+    for (let depth = 1; depth <= maxDepth && frontier.length; depth++) {
+      const next: { node: string; column?: string }[] = [];
+      for (const cur of frontier) {
+        for (const e of index.get(cur.node) ?? []) {
+          const near = direction === "down" ? e.sourceColumn : e.targetColumn;
+          if (cur.column !== undefined && near !== undefined && near !== cur.column) continue;
+          const farNode = direction === "down" ? e.target : e.source;
+          const farColumn = direction === "down" ? e.targetColumn : e.sourceColumn;
+          const k = stateKey(farNode, farColumn);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const hit: LineageHit = { node: farNode, depth, via: e };
+          if (farColumn !== undefined) hit.column = farColumn;
+          hits.push(hit);
+          if (hits.length >= MAX_LINEAGE_HITS) return hits;
+          next.push({ node: farNode, column: farColumn });
+        }
+      }
+      frontier = next;
+    }
+    return hits;
+  }
+
+  /** Everything downstream of a node (or one of its fields), with depth and the edge used. */
+  analyzeImpact(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    return this.walkLineage(node, opts, "down");
+  }
+
+  /** Everything upstream of a node (or one of its fields): its sources and transformations. */
+  traceUpstream(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    return this.walkLineage(node, opts, "up");
+  }
+
+  /** Distinct downstream node names (whole-node impact). */
+  getImpactAnalysis(node: string): string[] {
+    const out: string[] = [];
+    for (const h of this.analyzeImpact(node, { maxDepth: MAX_LINEAGE_DEPTH })) {
+      if (h.node !== node && !out.includes(h.node)) out.push(h.node);
+    }
+    return out;
   }
 
   registerActionType(action: ActionType): void {
