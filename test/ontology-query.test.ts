@@ -176,3 +176,8 @@ test("searchObjects refuses non-object filter entries instead of throwing TypeEr
     assert.throws(() => r.searchObjects("Aircraft", { where: [bad as any] }), OntologyValidationError);
   }
 });
+
+test("getNeighbors refuses an unknown link type instead of silently returning nothing", () => {
+  const r = fleet();
+  assert.throws(() => r.getNeighbors("Station", "s1", { link: "no_such_link" }), /not found/);
+});

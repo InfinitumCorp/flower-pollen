@@ -730,6 +730,7 @@ export class OntologyRegistry {
     if (direction !== "out" && direction !== "in" && direction !== "both") {
       throw new OntologyValidationError('direction must be "out", "in" or "both"');
     }
+    if (opts.link !== undefined && !this.getLinkType(opts.link)) throw new OntologyValidationError(`Link type ${opts.link} not found in registry`);
     const out: Neighbor[] = [];
     const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
       FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
