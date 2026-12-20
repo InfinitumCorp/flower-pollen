@@ -727,6 +727,9 @@ export class OntologyRegistry {
   /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
   getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
     const direction = opts.direction ?? "both";
+    if (direction !== "out" && direction !== "in" && direction !== "both") {
+      throw new OntologyValidationError('direction must be "out", "in" or "both"');
+    }
     const out: Neighbor[] = [];
     const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
       FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
