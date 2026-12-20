@@ -5,7 +5,7 @@ import { decodeLidar } from '../src/mapping/lidar.ts';
 import { OccupancyOctree, occupancyOf } from '../src/mapping/occupancy.ts';
 import { curvature, icp, applyRigid, splitFeatures } from '../src/mapping/icp.ts';
 import { filterRange } from '../src/mapping/sonar.ts';
-import { advise } from '../src/mapping/avoidance.ts';
+import { advise, DEFAULT_THRESHOLDS } from '../src/mapping/avoidance.ts';
 import { toPcd, toPly } from '../src/mapping/export.ts';
 import { buildFeeds, clusterOccupied } from '../src/mapping/feeds.ts';
 import { enuToLlh, v3 } from '../src/mapping/geom.ts';
@@ -146,4 +146,10 @@ test('clusterOccupied rejects a non-positive or non-finite cell size', () => {
   for (const cell of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.throws(() => clusterOccupied(vs, cell), RangeError);
   }
+});
+
+test('advise rejects non-finite thresholds and treats NaN elevation as a landing beam', () => {
+  assert.throws(() => advise([], { ...DEFAULT_THRESHOLDS, stopM: Number.NaN }), RangeError);
+  const r = advise([{ id: 'x', azimuthRad: 0, elevationRad: Number.NaN, rangeM: 1 }]);
+  assert.equal(r.landing, 'abort');
 });

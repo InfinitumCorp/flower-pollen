@@ -54,6 +54,10 @@ export interface AvoidanceAdvisory {
 }
 
 export function advise(beams: BeamRange[], thresholds: AvoidanceThresholds = DEFAULT_THRESHOLDS): AvoidanceAdvisory {
+  // A NaN threshold makes every comparison false, which would report 'clear' for any obstacle.
+  for (const [k, v] of Object.entries(thresholds)) {
+    if (!Number.isFinite(v)) throw new RangeError(`avoidance threshold ${k} must be a finite number`);
+  }
   const obstacles: ObstacleHit[] = [];
   let nearestM: number | null = null;
   let landing: LandingAdvice = 'clear';
@@ -61,7 +65,8 @@ export function advise(beams: BeamRange[], thresholds: AvoidanceThresholds = DEF
   for (const b of beams) {
     if (!Number.isFinite(b.rangeM)) continue;
     if (nearestM === null || b.rangeM < nearestM) nearestM = b.rangeM;
-    const landingBeam = b.elevationRad <= thresholds.downElevationRad;
+    // An unreadable elevation fails safe: treat the beam as a landing beam rather than ignoring it.
+    const landingBeam = !(b.elevationRad > thresholds.downElevationRad);
     const near = b.rangeM <= thresholds.slowM || (landingBeam && b.rangeM <= thresholds.landingHoldM);
     if (near) {
       obstacles.push({
