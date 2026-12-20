@@ -15,3 +15,12 @@ test('non-HTTP callers cannot store malformed sha256 values', () => {
   assert.equal(listFirmware(db).length, 0);
   assert.ok(attestFirmware(db, 'x', { target: 'station', version: '1', sha256: 'a'.repeat(64) }));
 });
+
+test('attestFirmware rejects invalid target and version for non-HTTP callers', () => {
+  const db = openDb();
+  const sha256 = 'a'.repeat(64);
+  assert.throws(() => attestFirmware(db, 'x', { target: 'drone' as any, version: '1', sha256 }), /target must be/);
+  assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: '  ', sha256 }), /version must be/);
+  assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: 'v'.repeat(65), sha256 }), /version must be/);
+  assert.throws(() => attestFirmware(db, 'x', { target: 'station', version: undefined as any, sha256 }), /version must be/);
+});

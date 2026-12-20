@@ -288,6 +288,8 @@ export function acknowledgeAlert(db: DB, actor: string, id: number) {
 // ---------- Firmware attestation & data offload ----------
 
 export function attestFirmware(db: DB, actor: string, input: { target: 'station' | 'aircraft'; version: string; sha256: string }) {
+  if (input.target !== 'station' && input.target !== 'aircraft') throw badRequest("target must be 'station' or 'aircraft'");
+  if (typeof input.version !== 'string' || input.version.trim() === '' || input.version.length > 64) throw badRequest('version must be a non-empty string of at most 64 characters');
   assertSha256(input.sha256);
   return tx(db, () => {
     if (one(db, 'SELECT 1 FROM firmware_releases WHERE target = ? AND version = ?', input.target, input.version)) {
