@@ -51,3 +51,20 @@ test('readMcapRecords rejects files too short to hold both magics with RangeErro
   }
   assert.deepEqual(readMcapRecords(Buffer.concat([MCAP_MAGIC, MCAP_MAGIC])), []);
 });
+
+test('readMcapRecords rejects bad magic, overrunning records and trailing bytes', () => {
+  const good = writeMcap({ topic: 't', json: '{}', logTimeNs: 1n });
+  const badHead = Buffer.from(good);
+  badHead[0] ^= 0xff;
+  assert.throws(() => readMcapRecords(badHead), /magic missing/);
+  const badTail = Buffer.from(good);
+  badTail[badTail.length - 1] ^= 0xff;
+  assert.throws(() => readMcapRecords(badTail), /magic missing/);
+  const body = good.subarray(8, good.length - 8);
+  const trailing = Buffer.concat([MCAP_MAGIC, body, Buffer.from([1, 2, 3]), MCAP_MAGIC]);
+  assert.throws(() => readMcapRecords(trailing), /trailing bytes/);
+  const huge = Buffer.alloc(9);
+  huge[0] = MCAP_OP.MESSAGE;
+  huge.writeBigUInt64LE(0xffffffffffffffffn, 1);
+  assert.throws(() => readMcapRecords(Buffer.concat([MCAP_MAGIC, huge, MCAP_MAGIC])), /overruns/);
+});
