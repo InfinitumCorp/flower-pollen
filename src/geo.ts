@@ -67,8 +67,11 @@ export function h3ResolutionFor(cellSizeM: number, at?: LonLat): number {
   return best;
 }
 
-export const centroid = (ring: Ring): LonLat =>
-  [ring.reduce((s, p) => s + p[0], 0) / ring.length, ring.reduce((s, p) => s + p[1], 0) / ring.length];
+/** Mean of the ring's vertices. An empty ring has no centroid, so this throws instead of returning NaN. */
+export function centroid(ring: Ring): LonLat {
+  if (ring.length === 0) throw new RangeError('cannot take the centroid of an empty ring');
+  return [ring.reduce((s, p) => s + p[0], 0) / ring.length, ring.reduce((s, p) => s + p[1], 0) / ring.length];
+}
 
 /**
  * Splits a survey area into H3 hexagons near `cellSizeM` across. Like H3 itself, a hexagon is

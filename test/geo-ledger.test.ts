@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isValidCell, getResolution } from 'h3-js';
-import { areaM2, coverageCells, h3ResolutionFor, haversineM, normalizeRing, pointInRing, type Ring } from '../src/geo.ts';
+import { areaM2, centroid, coverageCells, h3ResolutionFor, haversineM, normalizeRing, pointInRing, type Ring } from '../src/geo.ts';
 import { openDb, tx } from '../src/db.ts';
 import { GENESIS, list, record, verify } from '../src/ledger.ts';
 
@@ -148,4 +148,9 @@ test('areaM2 is 0 (not NaN) for degenerate rings', () => {
   assert.equal(areaM2([]), 0);
   assert.equal(areaM2([[10, 10]]), 0);
   assert.equal(areaM2([[10, 10], [11, 11]]), 0);
+});
+
+test('centroid averages vertices and refuses an empty ring instead of returning NaN', () => {
+  assert.deepEqual(centroid([[0, 0], [2, 0], [2, 4], [0, 4]]), [1, 2]);
+  assert.throws(() => centroid([]), RangeError);
 });
