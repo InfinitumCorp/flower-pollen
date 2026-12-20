@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type DB, all, one, run, now } from './db.ts';
+import { type DB, all, one, run, now, safeLimit } from './db.ts';
 import { stage } from './events.ts';
 
 export const GENESIS = '0'.repeat(64);
@@ -32,8 +32,8 @@ export function verify(db: DB): { ok: true; entries: number; head: string } | { 
 }
 
 export function list(db: DB, afterSeq = 0, limit = 100) {
-  // SQLite treats a negative LIMIT as "no limit", so never let one through; non-finite values fall back to 0 rows.
-  limit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
+  // SQLite treats a negative LIMIT as "no limit"; safeLimit clamps it (non-finite becomes 0 rows).
+  limit = safeLimit(limit);
   return all(db, 'SELECT * FROM ledger WHERE seq > ? ORDER BY seq LIMIT ?', afterSeq, limit).map((r) => ({
     seq: r.seq,
     ts: r.ts,
