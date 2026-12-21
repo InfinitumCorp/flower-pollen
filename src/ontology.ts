@@ -451,6 +451,11 @@ export class OntologyRegistry {
 
   constructor(dbPath: string = ":memory:") {
     this.db = new DatabaseSync(dbPath);
+    if (dbPath !== ":memory:") {
+      // The ontology is rebuildable from seed + projection, so WAL with synchronous=NORMAL is safe
+      // and avoids one fsync per definition or link while seeding and projecting.
+      this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    }
     this.db.exec(ONTOLOGY_SCHEMA);
     // Ontology files created before metric computations existed lack these columns.
     const cols = new Set((this.db.prepare("PRAGMA table_info(ontology_metrics)").all() as { name: string }[]).map((c) => c.name));
@@ -518,6 +523,11 @@ export class OntologyRegistry {
     };
   }
 
+  listObjectTypes(): ObjectType[] {
+    const rows = this.db.prepare("SELECT name FROM ontology_objects ORDER BY name").all() as { name: string }[];
+    return rows.map((r) => this.getObjectType(r.name)!);
+  }
+
   registerLinkType(link: LinkType): void {
     const validated = LinkTypeSchema.parse(link);
     if (!this.getObjectType(validated.sourceType)) {
@@ -548,6 +558,11 @@ export class OntologyRegistry {
       cardinality: row.cardinality,
       description: row.description || undefined
     };
+  }
+
+  listLinkTypes(): LinkType[] {
+    const rows = this.db.prepare("SELECT name FROM ontology_links ORDER BY name").all() as { name: string }[];
+    return rows.map((r) => this.getLinkType(r.name)!);
   }
 
   /**
@@ -958,6 +973,14 @@ export class OntologyRegistry {
     return Number(res.changes) > 0;
   }
 
+  /** Every stored link instance of one link type (for inspection and projection sync). */
+  listLinkInstances(linkName: string): { sourceId: string; targetId: string }[] {
+    if (!this.getLinkType(linkName)) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
+    const rows = this.db.prepare("SELECT source_id, target_id FROM ontology_link_instances WHERE link_name = ? ORDER BY source_id, target_id")
+      .all(linkName) as { source_id: string; target_id: string }[];
+    return rows.map((r) => ({ sourceId: r.source_id, targetId: r.target_id }));
+  }
+
   /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
   getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
     const direction = opts.direction ?? "both";
@@ -1174,7 +1197,11 @@ export class OntologyRegistry {
     // 3. Policy: RBAC, ABAC row filters, column grants.
     const roles = new Set(Array.isArray(actor.roles) ? actor.roles : []);
     const policy = action.policy;
-    if (policy?.roles?.length && !policy.roles.some((r) => roles.has(r))) {
+    // Auditors are read-only, but may dry-run any action to preview its plan. That preview skips
+    // the role and column grants only; row policies and preconditions still evaluate, and
+    // nothing is committed.
+    const preview = dryRun && roles.has("auditor");
+    if (!preview && policy?.roles?.length && !policy.roles.some((r) => roles.has(r))) {
       return finish("denied", [`actor lacks a required role (${policy.roles.join(", ")})`]);
     }
     const rowSubject = before ?? after ?? {};
@@ -1192,7 +1219,7 @@ export class OntologyRegistry {
     const touched = kind === "delete" ? Object.keys(before ?? {}) : Object.keys(edits);
     for (const prop of touched) {
       const allowed = policy?.columns?.[prop];
-      if (allowed && !allowed.some((r) => roles.has(r))) return finish("denied", [`actor may not write ${prop}`]);
+      if (!preview && allowed && !allowed.some((r) => roles.has(r))) return finish("denied", [`actor may not write ${prop}`]);
     }
 
     // 4. Executable preconditions on the current object.

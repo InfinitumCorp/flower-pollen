@@ -9,6 +9,8 @@ import { startPx4Bridge, type Px4Bridge } from './px4/bridge.ts';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { ConfigError, authThrottleFromConfig, loadNumericConfig, type NumericConfig } from './config.ts';
+import { OntologyRegistry } from './ontology.ts';
+import { projectProductData, seedOntology } from './ontology-seed.ts';
 
 // Validate numeric settings before touching the database: a bad value exits with a clear message.
 let cfg: NumericConfig;
@@ -40,6 +42,19 @@ try {
 }
 const db = openDb(DB_PATH);
 
+// Ontology semantic layer. File-backed next to the database, unless the database is ephemeral or
+// sealed at rest (ENC_VOLUME_KEY): then it stays in memory and is rebuilt from seed + projection,
+// so ontology copies of product data never land unsealed on disk.
+const ONTOLOGY_PATH = process.env.FP_ONTOLOGY_PATH
+  ?? (DB_PATH === ':memory:' || process.env.ENC_VOLUME_KEY ? ':memory:' : `${DB_PATH}.ontology`);
+const ontology = new OntologyRegistry(ONTOLOGY_PATH);
+seedOntology(ontology);
+try {
+  projectProductData(db, ontology);
+} catch (err) {
+  console.warn(`[ontology] initial projection failed: ${(err as Error).message}`);
+}
+
 // First run: mint a commander key so the system can be configured. Printed once, stored hashed.
 if (!hasAnyKey(db)) {
   const { key } = tx(db, () => createApiKey(db, 'system', 'bootstrap-commander', 'commander'));
@@ -64,7 +79,7 @@ const https = FP_TLS_CERT && FP_TLS_KEY
 if (ca && !https) console.warn('[warn] FP_CA_CERT is set but TLS is off: certificates can be registered but not used to authenticate');
 
 const px4 = { allowRemote: process.env.FP_PX4_ALLOW_REMOTE === '1', bridge: null as Px4Bridge | null };
-const app = buildApp(db, { logger: true, signer, ca, https, px4, authThrottle: authThrottleFromConfig(cfg) });
+const app = buildApp(db, { logger: true, signer, ca, https, px4, authThrottle: authThrottleFromConfig(cfg), ontology });
 if (process.env.FP_PX4_ENABLED === '1') {
   px4.bridge = await startPx4Bridge(db, {
     allowRemote: px4.allowRemote,
@@ -111,6 +126,7 @@ const shutdown = async () => {
   clearInterval(retention);
   if (px4.bridge) await px4.bridge.close();
   await app.close();
+  ontology.close();
   // With ENC_VOLUME_KEY set, closeDb reseals the database to disk (inf512-v1 XTS+HMAC) before closing.
   closeDb(db);
   process.exit(0);
