@@ -20,6 +20,8 @@ Read
   cells <missionId>
   alerts [--all]                 open alerts (or all with --all)
   readiness <stationId>
+  ontology-tools                 list the ontology agent tools (MCP shape)
+  ontology <tool> ['{json args}'] [--yes]   call an ontology tool; executing an action for real needs --yes (dry-run does not)
   track <aircraftId> [--limit N]
   captures [--mission ID]
   maps
@@ -154,6 +156,14 @@ async function run({ cmd, args, flags }) {
     case 'task': return api('GET', `/v1/tasking/${need(args[0], 'taskId')}`);
     case 'report': return api('GET', '/v1/reports/odin');
     case 'release': return api('GET', '/v1/release');
+    case 'ontology-tools': return api('GET', '/v1/ontology/tools?format=mcp');
+    case 'ontology': {
+      const name = need(args[0], 'tool');
+      let a = {};
+      try { a = args[1] ? JSON.parse(args[1]) : {}; } catch { throw new CliError('ontology: arguments must be a JSON object'); }
+      if (name === 'ontology_execute_action' && a && a.dryRun !== true) confirmGate(flags, 'ontology action');
+      return api('POST', '/v1/ontology/tools/call', { name, arguments: a });
+    }
     case 'events': return events(flags);
     case 'ack': confirmGate(flags, 'ack'); await api('POST', `/v1/alerts/${need(args[0], 'alertId')}/ack`); return { acknowledged: Number(args[0]) };
     case 'recall': confirmGate(flags, 'recall');

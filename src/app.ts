@@ -967,7 +967,49 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   // Re-project the product tables (stations, aircraft, missions, cells, alerts, tasks, captures, maps).
   app.post('/v1/ontology/project', async (req) => { who(req, 'commander', 'operator'); ontologyDirty = false; return projectProductData(db, ontology); });
   // MCP-style tool descriptors for AI agents (OpenClaw and other MCP clients).
-  app.get('/v1/ontology/tools', async (req) => { who(req, ...READERS); return { tools: ontologyToolDescriptors() }; });
+  app.get('/v1/ontology/tools', async (req) => {
+    who(req, ...READERS);
+    const tools = ontologyToolDescriptors();
+    // ?format=mcp returns the strict MCP tools/list shape (name, description, inputSchema only).
+    if ((req.query as { format?: string } | undefined)?.format === 'mcp') {
+      return { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+    }
+    return { tools };
+  });
+  // Single tool-call entry point for agents: resolves a descriptor by name, fills the path template
+  // from the arguments and re-dispatches internally with the caller's own key, so RBAC/ABAC, validation
+  // and audit behave exactly as on the direct route.
+  app.post('/v1/ontology/tools/call', async (req, reply) => {
+    who(req, ...READERS);
+    const b = z.object({ name: z.string().min(1), arguments: z.record(z.unknown()).optional() }).parse(req.body ?? {});
+    const tool = ontologyToolDescriptors().find((t) => t.name === b.name);
+    if (!tool) throw notFound(`tool ${b.name}`);
+    const args: Record<string, unknown> = { ...(b.arguments ?? {}) };
+    const tplPath = tool.name === 'ontology_describe' && args.name === undefined ? '/v1/ontology/types' : tool.path;
+    const path = tplPath.replace(/\{(\w+)\}/g, (_m, k: string) => {
+      const v = args[k];
+      delete args[k];
+      if (typeof v !== 'string' && typeof v !== 'number') throw badRequest(`missing path argument: ${k}`);
+      return encodeURIComponent(String(v));
+    });
+    let url = path;
+    let payload: string | undefined;
+    if (tool.method === 'GET') {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) qs.set(k, String(v));
+      if ([...qs].length) url += `?${qs}`;
+    } else {
+      payload = JSON.stringify(args);
+    }
+    const key = req.headers['x-api-key'];
+    const res = await app.inject({
+      method: tool.method, url,
+      headers: { ...(typeof key === 'string' ? { 'x-api-key': key } : {}), ...(payload ? { 'content-type': 'application/json' } : {}) },
+      ...(payload ? { payload } : {}),
+    });
+    reply.status(res.statusCode);
+    return { tool: tool.name, status: res.statusCode, result: res.json() };
+  });
 
   return app;
 }

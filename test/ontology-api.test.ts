@@ -210,3 +210,42 @@ test("ontology API: a successful product write is visible to the next ontology r
   const again = await call("POST", "/v1/ontology/objects/Station/search", "agent", { where: [{ property: "callsign", op: "eq", value: "LAZY-PROJ" }] });
   assert.equal(again.json().total, 1);
 });
+
+test("ontology tool-call endpoint dispatches descriptors with the caller's own permissions", async () => {
+  assert.equal((await call("POST", "/v1/ontology/tools/call", null, { name: "ontology_describe" })).statusCode, 401);
+
+  const list = await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_describe" });
+  assert.equal(list.statusCode, 200);
+  assert.ok(list.json().result.objectTypes.some((t: any) => t.name === "Aircraft"));
+
+  const one = (await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_describe", arguments: { name: "Aircraft" } })).json();
+  assert.equal(one.result.primaryKey, "id");
+
+  const search = (await call("POST", "/v1/ontology/tools/call", "agent", {
+    name: "ontology_search_objects", arguments: { type: "Aircraft", where: [{ property: "state", op: "eq", value: "airborne" }] },
+  })).json();
+  assert.equal(search.status, 200);
+  assert.ok(JSON.stringify(search.result).includes("PL-001"));
+
+  const get = (await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_get_object", arguments: { type: "Aircraft", id: "a1" } })).json();
+  assert.equal(get.status, 200);
+
+  const metric = await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_compute_metric", arguments: { name: "aircraft_airborne" } });
+  assert.equal(metric.statusCode, 200);
+
+  // path arguments are required; unknown tools 404; inner denials keep their status
+  assert.equal((await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_get_object", arguments: { type: "Aircraft" } })).statusCode, 400);
+  assert.equal((await call("POST", "/v1/ontology/tools/call", "agent", { name: "nope" })).statusCode, 404);
+  const denied = await call("POST", "/v1/ontology/tools/call", "auditor", { name: "ontology_execute_action", arguments: { name: "AcknowledgeAlert", targetId: 1 } });
+  assert.equal(denied.statusCode, 403);
+});
+
+test("tool descriptors: MCP format and path placeholders are declared in the input schema", async () => {
+  const mcp = (await call("GET", "/v1/ontology/tools?format=mcp", "agent")).json().tools as Record<string, unknown>[];
+  assert.ok(mcp.length > 0);
+  for (const t of mcp) assert.deepEqual(Object.keys(t).sort(), ["description", "inputSchema", "name"]);
+  const full = (await call("GET", "/v1/ontology/tools", "agent")).json().tools as { name: string; path: string; inputSchema: { properties?: Record<string, unknown> } }[];
+  for (const t of full) {
+    for (const m of t.path.matchAll(/\{(\w+)\}/g)) assert.ok(t.inputSchema.properties?.[m[1]!], `${t.name} declares ${m[1]}`);
+  }
+});

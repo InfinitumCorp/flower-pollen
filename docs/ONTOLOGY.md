@@ -123,3 +123,16 @@ thread). `POST /v1/ontology/project` still forces a projection.
 `{"groupBy": ["AircraftAtStation.region"]}`. The value is read from the object at the other end of the link.
 Only links that relate at most one object to each metric object are allowed (outbound `many-to-one`/`one-to-one`,
 or inbound `one-to-many`/`one-to-one`), because a to-many join would double count. Objects with no link form a `null` group.
+
+## Agent tool-call endpoint
+
+`GET /v1/ontology/tools` lists the MCP-style descriptors. `POST /v1/ontology/tools/call` with
+`{ "name": "ontology_search_objects", "arguments": { "type": "Aircraft", "where": [...] } }` invokes one by
+name: path placeholders (`{type}`, `{id}`, `{name}`) are filled from `arguments`, the rest become the query
+string (GET) or JSON body (POST). The call is re-dispatched internally with the caller's own API key, so roles,
+row/column policies, dry-run rules and audit behave exactly as on the direct route. The response is
+`{ tool, status, result }` with the inner HTTP status (unknown tool: 404, missing path argument: 400).
+
+### MCP tool listing
+
+`GET /v1/ontology/tools?format=mcp` returns the strict MCP `tools/list` shape (`name`, `description`, `inputSchema`); the default response also includes the REST `method` and `path` of each tool.
