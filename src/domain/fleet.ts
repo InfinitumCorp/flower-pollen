@@ -225,6 +225,7 @@ export function dockAircraft(db: DB, actor: string, id: string, input: { station
 /** Most recent `limit` telemetry points for an aircraft, oldest first. */
 export function track(db: DB, aircraftId: string, missionId?: string, limit = 1000) {
   getAircraftRow(db, aircraftId);
+  if (missionId != null && typeof missionId !== 'string') throw badRequest('missionId must be a string');
   return all(db, `SELECT ts, lat, lon, alt_m, battery_pct, mission_id FROM telemetry
                   WHERE aircraft_id = ?1 AND (?2 IS NULL OR mission_id = ?2) ORDER BY ts DESC, id DESC LIMIT ?3`,
     aircraftId, missionId ?? null, safeLimit(limit))
@@ -273,6 +274,9 @@ export function raiseAlert(db: DB, a: { kind: string; severity: 'info' | 'warnin
   if (!['info', 'warning', 'critical'].includes(a.severity)) throw badRequest('severity must be info, warning or critical');
   if (typeof a.kind !== 'string' || a.kind.trim() === '') throw badRequest('kind must be a non-empty string');
   if (typeof a.detail !== 'string') throw badRequest('detail must be a string');
+  for (const [k, v] of [['aircraftId', a.aircraftId], ['missionId', a.missionId], ['stationId', a.stationId]] as const) {
+    if (v != null && typeof v !== 'string') throw badRequest(`${k} must be a string`);
+  }
   run(db, 'INSERT INTO alerts (kind, severity, aircraft_id, mission_id, station_id, detail, created_at) VALUES (?,?,?,?,?,?,?)',
     a.kind, a.severity, a.aircraftId ?? null, a.missionId ?? null, a.stationId ?? null, a.detail, now());
   record(db, 'system', 'alert.raised', a);
