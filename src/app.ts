@@ -1,7 +1,10 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
 import { type DB, one, persistCommands, tx } from './db.ts';
-import { HttpError } from './errors.ts';
+import { HttpError, badRequest, forbidden, notFound } from './errors.ts';
+import { OntologyRegistry, OntologyValidationError } from './ontology.ts';
+import { projectProductData, seedOntology } from './ontology-seed.ts';
+import { ontologyToolDescriptors } from './ontology-tools.ts';
 import * as ledger from './ledger.ts';
 import { type LedgerEvent, subscribe } from './events.ts';
 import type { TLSSocket } from 'node:tls';
@@ -110,6 +113,11 @@ export interface AppOptions {
    * The request body cannot set this URL.
    */
   taskStatus?: { url?: string; token?: string };
+  /**
+   * Ontology registry (semantic layer). Pass a file-backed registry to persist it; when omitted
+   * an in-memory registry is created and seeded with the product domain definitions.
+   */
+  ontology?: OntologyRegistry;
 }
 
 const MAX_REPLAY = 10_000;
@@ -156,6 +164,9 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     url: process.env.FP_ARGUS_TASK_STATUS_URL,
     token: process.env.FP_ARGUS_TASK_STATUS_TOKEN,
   };
+  // Ontology: product object/link/metric/action definitions, registered on every build (idempotent).
+  const ontology = opts.ontology ?? new OntologyRegistry(':memory:');
+  seedOntology(ontology);
 
   /** Fingerprint of a CA-verified client certificate on this connection, if any. */
   const peerFingerprint = (req: FastifyRequest): string | undefined => {
@@ -202,6 +213,9 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) {
       return reply.status(400).send({ error: 'validation_failed', issues: err.issues });
+    }
+    if (err instanceof OntologyValidationError) {
+      return reply.status(400).send({ error: 'ontology_validation_failed', message: err.message, problems: err.problems });
     }
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
     const status = (err as { statusCode?: number }).statusCode;
@@ -788,6 +802,159 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     return ledger.list(db, q.after, q.limit);
   });
   app.get('/v1/ledger/verify', async (req) => { who(req, 'commander', 'auditor'); return ledger.verify(db); });
+
+  // ---- Ontology (Unity Catalog style semantic layer over the fleet domain) ----
+  const OntologyFilter = z.object({
+    property: z.string().min(1),
+    op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'exists']),
+    value: z.unknown().optional(),
+  });
+  const ObjectRef = (s: string) => {
+    const i = s.indexOf(':');
+    if (i <= 0 || i === s.length - 1) throw badRequest('object reference must look like Type:id');
+    return { objectType: s.slice(0, i), id: s.slice(i + 1) };
+  };
+  app.get('/v1/ontology', async (req) => {
+    who(req, ...READERS);
+    return {
+      objectTypes: ontology.listObjectTypes().map((t) => t.name),
+      linkTypes: ontology.listLinkTypes().map((l) => l.name),
+      metrics: ontology.listMetrics().map((m) => m.name),
+      actions: ontology.listActionTypes().map((a) => a.name),
+    };
+  });
+  app.get('/v1/ontology/types', async (req) => {
+    who(req, ...READERS);
+    return { objectTypes: ontology.listObjectTypes(), linkTypes: ontology.listLinkTypes() };
+  });
+  app.get('/v1/ontology/types/:name', async (req) => {
+    who(req, ...READERS);
+    const { name } = params({ name: z.string().min(1) }).parse(req.params);
+    const t = ontology.getObjectType(name);
+    if (!t) throw notFound(`object type ${name}`);
+    return t;
+  });
+  app.get('/v1/ontology/links', async (req) => { who(req, ...READERS); return ontology.listLinkTypes(); });
+  app.get('/v1/ontology/links/:name/instances', async (req) => {
+    who(req, ...READERS);
+    const { name } = params({ name: z.string().min(1) }).parse(req.params);
+    return ontology.listLinkInstances(name);
+  });
+  app.get('/v1/ontology/metrics', async (req) => { who(req, ...READERS); return ontology.listMetrics(); });
+  app.post('/v1/ontology/metrics/:name/query', async (req) => {
+    who(req, ...READERS);
+    const { name } = params({ name: z.string().min(1) }).parse(req.params);
+    const b = z.object({
+      groupBy: z.array(z.string().min(1)).max(3).optional(),
+      where: z.array(OntologyFilter).max(50).optional(),
+      limit: z.number().int().min(1).max(1000).optional(),
+    }).parse(req.body ?? {});
+    return ontology.computeMetric(name, b as any);
+  });
+  app.post('/v1/ontology/objects/:type/search', async (req) => {
+    who(req, ...READERS);
+    const { type } = params({ type: z.string().min(1) }).parse(req.params);
+    const b = z.object({
+      where: z.array(OntologyFilter).max(50).optional(),
+      orderBy: z.object({ property: z.string().min(1), direction: z.enum(['asc', 'desc']).optional() }).optional(),
+      limit: z.number().int().min(1).max(1000).optional(),
+      offset: z.number().int().min(0).optional(),
+    }).parse(req.body ?? {});
+    return ontology.searchObjects(type, b as any);
+  });
+  app.get('/v1/ontology/objects/:type/:id', async (req) => {
+    who(req, ...READERS);
+    const { type, id } = params({ type: z.string().min(1), id: z.string().min(1) }).parse(req.params);
+    const obj = ontology.getObject(type, id);
+    if (!obj) throw notFound(`${type} ${id}`);
+    return obj;
+  });
+  app.get('/v1/ontology/objects/:type/:id/neighbors', async (req) => {
+    who(req, ...READERS);
+    const { type, id } = params({ type: z.string().min(1), id: z.string().min(1) }).parse(req.params);
+    const q = z.object({ link: z.string().min(1).optional(), direction: z.enum(['out', 'in', 'both']).optional() }).parse(req.query);
+    if (!ontology.getObject(type, id)) throw notFound(`${type} ${id}`);
+    return ontology.getNeighbors(type, id, q);
+  });
+  app.get('/v1/ontology/objects/:type/:id/traverse', async (req) => {
+    who(req, ...READERS);
+    const { type, id } = params({ type: z.string().min(1), id: z.string().min(1) }).parse(req.params);
+    const q = z.object({
+      maxDepth: z.coerce.number().int().min(1).max(10).optional(),
+      maxNodes: z.coerce.number().int().min(1).max(10000).optional(),
+      direction: z.enum(['out', 'in', 'both']).optional(),
+      links: z.string().optional(),
+    }).parse(req.query);
+    return ontology.traverse(type, id, {
+      maxDepth: q.maxDepth, maxNodes: q.maxNodes, direction: q.direction,
+      links: q.links ? q.links.split(',').filter(Boolean) : undefined,
+    });
+  });
+  app.get('/v1/ontology/path', async (req) => {
+    who(req, ...READERS);
+    const q = z.object({
+      from: z.string().min(3), to: z.string().min(3),
+      maxDepth: z.coerce.number().int().min(1).max(10).optional(),
+      direction: z.enum(['out', 'in', 'both']).optional(),
+    }).parse(req.query);
+    const found = ontology.findPath(ObjectRef(q.from), ObjectRef(q.to), { maxDepth: q.maxDepth, direction: q.direction });
+    return { from: q.from, to: q.to, path: found ?? null };
+  });
+  app.get('/v1/ontology/lineage', async (req) => {
+    who(req, ...READERS);
+    const q = z.object({ node: z.string().min(1).optional(), includeDerived: z.enum(['true', 'false']).optional() }).parse(req.query);
+    return ontology.listLineage({ node: q.node, includeDerived: q.includeDerived === 'false' ? false : undefined });
+  });
+  const LineageQuery = z.object({
+    node: z.string().min(1),
+    column: z.string().min(1).optional(),
+    maxDepth: z.coerce.number().int().min(1).max(50).optional(),
+    includeDerived: z.enum(['true', 'false']).optional(),
+  });
+  app.get('/v1/ontology/lineage/impact', async (req) => {
+    who(req, ...READERS);
+    const q = LineageQuery.parse(req.query);
+    return ontology.analyzeImpact(q.node, { column: q.column, maxDepth: q.maxDepth, includeDerived: q.includeDerived !== 'false' });
+  });
+  app.get('/v1/ontology/lineage/upstream', async (req) => {
+    who(req, ...READERS);
+    const q = LineageQuery.parse(req.query);
+    return ontology.traceUpstream(q.node, { column: q.column, maxDepth: q.maxDepth, includeDerived: q.includeDerived !== 'false' });
+  });
+  app.get('/v1/ontology/actions', async (req) => { who(req, ...READERS); return ontology.listActionTypes(); });
+  app.post('/v1/ontology/actions/:name/execute', async (req) => {
+    const p = who(req, 'commander', 'operator', 'agent', 'auditor');
+    const { name } = params({ name: z.string().min(1) }).parse(req.params);
+    const b = z.object({
+      targetId: z.union([z.string(), z.number()]).optional(),
+      params: z.record(z.unknown()).optional(),
+      dryRun: z.boolean().optional(),
+    }).parse(req.body ?? {});
+    if (p.role === 'auditor' && b.dryRun !== true) throw forbidden('auditors may only dry-run ontology actions');
+    return ontology.executeAction(name, {
+      actor: {
+        id: actorOf(p), roles: [p.role],
+        attributes: { role: p.role, name: p.name, ...(p.stationId ? { stationId: p.stationId } : {}) },
+      },
+      targetId: b.targetId === undefined ? undefined : String(b.targetId),
+      params: b.params,
+      dryRun: b.dryRun,
+    });
+  });
+  app.get('/v1/ontology/audit', async (req) => {
+    who(req, 'commander', 'auditor', 'agent');
+    const q = z.object({
+      afterSeq: z.coerce.number().int().min(0).optional(),
+      limit: z.coerce.number().int().min(1).max(1000).optional(),
+      action: z.string().min(1).optional(),
+    }).parse(req.query);
+    return ontology.listActionAudit(q);
+  });
+  app.get('/v1/ontology/audit/verify', async (req) => { who(req, 'commander', 'auditor'); return ontology.verifyActionAudit(); });
+  // Re-project the product tables (stations, aircraft, missions, cells, alerts, tasks, captures, maps).
+  app.post('/v1/ontology/project', async (req) => { who(req, 'commander', 'operator'); return projectProductData(db, ontology); });
+  // MCP-style tool descriptors for AI agents (OpenClaw and other MCP clients).
+  app.get('/v1/ontology/tools', async (req) => { who(req, ...READERS); return { tools: ontologyToolDescriptors() }; });
 
   return app;
 }

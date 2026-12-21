@@ -1,0 +1,195 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import type { FastifyInstance } from "fastify";
+import { openDb, run, tx, type DB } from "../src/db.ts";
+import { buildApp } from "../src/app.ts";
+import { createApiKey } from "../src/auth.ts";
+
+let app: FastifyInstance;
+let db: DB;
+const keys: Record<string, string> = {};
+
+before(async () => {
+  db = openDb(":memory:");
+  app = buildApp(db, { odin: {}, authThrottle: false });
+  tx(db, () => {
+    for (const role of ["commander", "operator", "auditor", "agent"]) {
+      keys[role] = createApiKey(db, "test", `key-${role}`, role as "commander").key;
+    }
+  });
+  const t = "2026-12-20T10:00:00.000Z";
+  run(db, `INSERT INTO stations (id, callsign, kind, lat, lon, bay_count, status, firmware, last_seen_at, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)`, "st1", "FLOWER-1", "fixed", 55.75, 37.62, 4, "online", "1.4.0", t, t);
+  run(db, `INSERT INTO missions (id, name, status, station_id, area, no_go, min_alt_m, max_alt_m, max_duration_s,
+           cell_size_m, h3_res, requested_aircraft, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    "m1", "Survey A", "active", "st1", "[]", "[]", 20, 120, 3600, 100, 8, 2, "commander:alice", t);
+  run(db, `INSERT INTO aircraft (id, serial, station_id, bay, state, battery_pct, cycle_count, health_pct, firmware,
+           mission_id, last_seen_at, created_at, quarantined) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    "a1", "PL-001", "st1", 0, "airborne", 82, 12, 97, "2.0.1", "m1", t, t, 0);
+  run(db, `INSERT INTO aircraft (id, serial, station_id, bay, state, battery_pct, cycle_count, health_pct, firmware,
+           mission_id, last_seen_at, created_at, quarantined) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    "a2", "PL-002", "st1", 1, "docked", 55, 40, 88, "2.0.1", null, t, t, 1);
+  run(db, `INSERT INTO mission_cells (mission_id, cell_id, h3, lon, lat, status, aircraft_id) VALUES (?,?,?,?,?,?,?)`,
+    "m1", 0, "883da1", 37.62, 55.75, "covered", "a1");
+  run(db, `INSERT INTO mission_cells (mission_id, cell_id, h3, lon, lat, status, aircraft_id) VALUES (?,?,?,?,?,?,?)`,
+    "m1", 1, "883da2", 37.63, 55.75, "assigned", "a1");
+  run(db, `INSERT INTO alerts (kind, severity, aircraft_id, mission_id, station_id, detail, created_at)
+           VALUES (?,?,?,?,?,?,?)`, "low_battery", "critical", "a1", "m1", "st1", "battery below return threshold", t);
+  await app.ready();
+});
+
+after(() => app.close());
+
+const call = (method: "GET" | "POST", url: string, role: string | null, payload?: unknown) => app.inject({
+  method, url,
+  headers: { ...(role ? { "x-api-key": keys[role] } : {}), ...(payload !== undefined ? { "content-type": "application/json" } : {}) },
+  ...(payload !== undefined ? { payload: JSON.stringify(payload) } : {}),
+});
+
+test("ontology API: requires a key and exposes the seeded catalog to agents", async () => {
+  assert.equal((await call("GET", "/v1/ontology", null)).statusCode, 401);
+
+  const overview = await call("GET", "/v1/ontology", "agent");
+  assert.equal(overview.statusCode, 200);
+  const body = overview.json();
+  assert.ok(body.objectTypes.includes("Aircraft"));
+  assert.ok(body.linkTypes.includes("StationHostsAircraft"));
+  assert.ok(body.metrics.includes("aircraft_airborne"));
+  assert.ok(body.actions.includes("AcknowledgeAlert"));
+
+  const types = (await call("GET", "/v1/ontology/types", "agent")).json();
+  assert.ok(types.objectTypes.some((t: any) => t.name === "Mission" && t.metadata.table === "missions"));
+  assert.ok(types.linkTypes.some((l: any) => l.name === "SurveyTaskRequestsMission" && l.cardinality === "one-to-one"));
+  assert.equal((await call("GET", "/v1/ontology/types/Aircraft", "auditor")).json().primaryKey, "id");
+  assert.equal((await call("GET", "/v1/ontology/types/Nope", "auditor")).statusCode, 404);
+
+  const tools = (await call("GET", "/v1/ontology/tools", "agent")).json().tools as { name: string; path: string }[];
+  assert.ok(tools.some((t) => t.name === "ontology_compute_metric" && t.path === "/v1/ontology/metrics/{name}/query"));
+  assert.ok(tools.some((t) => t.name === "ontology_execute_action"));
+});
+
+test("ontology API: projection fills the graph and agents can search, traverse and find paths", async () => {
+  const denied = await call("POST", "/v1/ontology/project", "agent");
+  assert.equal(denied.statusCode, 403);
+  const projected = await call("POST", "/v1/ontology/project", "operator");
+  assert.equal(projected.statusCode, 200);
+  assert.equal(projected.json().objects, 2 + 2 + 1 + 2 + 1 - 1);
+  assert.ok(projected.json().linksAdded > 0);
+
+  const search = await call("POST", "/v1/ontology/objects/Aircraft/search", "agent", {
+    where: [{ property: "state", op: "eq", value: "docked" }], orderBy: { property: "batteryPct", direction: "desc" },
+  });
+  assert.equal(search.statusCode, 200);
+  assert.deepEqual(search.json().objects.map((o: any) => o.id), ["a2"]);
+  assert.equal(search.json().total, 1);
+
+  // Undeclared properties are refused: an agent cannot probe fields outside the ontology.
+  const probe = await call("POST", "/v1/ontology/objects/Aircraft/search", "agent", {
+    where: [{ property: "serial; DROP TABLE ontology_instances", op: "eq", value: "x" }],
+  });
+  assert.equal(probe.statusCode, 400);
+  assert.equal(probe.json().error, "ontology_validation_failed");
+
+  const one = await call("GET", "/v1/ontology/objects/Aircraft/a1", "agent");
+  assert.equal(one.statusCode, 200);
+  assert.equal(one.json().serial, "PL-001");
+  assert.equal((await call("GET", "/v1/ontology/objects/Aircraft/zzz", "agent")).statusCode, 404);
+
+  const neighbors = await call("GET", "/v1/ontology/objects/Station/st1/neighbors?direction=out", "agent");
+  assert.equal(neighbors.statusCode, 200);
+  assert.deepEqual(neighbors.json().map((n: any) => `${n.link}:${n.id}`).sort(), [
+    "StationHostsAircraft:a1", "StationHostsAircraft:a2", "StationRunsMission:m1",
+  ]);
+
+  const traverse = await call("GET", "/v1/ontology/objects/Station/st1/traverse?maxDepth=2&links=StationHostsAircraft,AircraftCoversCell", "agent");
+  assert.equal(traverse.statusCode, 200);
+  const reached = traverse.json().map((r: any) => `${r.objectType}:${r.id}`);
+  assert.ok(reached.includes("Aircraft:a1"));
+  assert.ok(reached.includes("MissionCell:m1:1"));
+  assert.ok(!reached.includes("Mission:m1"), "link filter must exclude StationRunsMission");
+  assert.equal((await call("GET", "/v1/ontology/objects/Station/st1/traverse?maxDepth=11", "agent")).statusCode, 400);
+
+  const path = await call("GET", "/v1/ontology/path?from=Station:st1&to=MissionCell:m1:1&maxDepth=4", "agent");
+  assert.equal(path.statusCode, 200);
+  assert.deepEqual(path.json().path.map((s: any) => `${s.link}:${s.objectType}:${s.id}`), [
+    "StationHostsAircraft:Aircraft:a1", "AircraftCoversCell:MissionCell:m1:1",
+  ]);
+  assert.equal((await call("GET", "/v1/ontology/path?from=bad&to=Station:st1", "agent")).statusCode, 400);
+});
+
+test("ontology API: governed metrics compute with group-by and cannot be widened", async () => {
+  const total = await call("POST", "/v1/ontology/metrics/aircraft_total/query", "agent", { groupBy: ["state"] });
+  assert.equal(total.statusCode, 200);
+  assert.deepEqual(total.json().groups, [
+    { key: { state: "airborne" }, value: 1, count: 1 },
+    { key: { state: "docked" }, value: 1, count: 1 },
+  ]);
+  const airborne = await call("POST", "/v1/ontology/metrics/aircraft_airborne/query", "agent", {
+    where: [{ property: "state", op: "eq", value: "docked" }],
+  });
+  assert.equal(airborne.json().groups[0].value, 0, "caller filters narrow but never widen the governed filter");
+  assert.equal((await call("POST", "/v1/ontology/metrics/nope/query", "agent", {})).statusCode, 400);
+  const metrics = (await call("GET", "/v1/ontology/metrics", "agent")).json();
+  assert.ok(metrics.some((m: any) => m.name === "alerts_critical_open" && m.version === 1));
+});
+
+test("ontology API: lineage and impact analysis over the product domain", async () => {
+  const impact = await call("GET", "/v1/ontology/lineage/impact?node=object:Aircraft&column=batteryPct", "agent");
+  assert.equal(impact.statusCode, 200);
+  assert.ok(impact.json().some((h: any) => h.node === "metric:aircraft_avg_battery_pct"));
+  assert.ok(impact.json().some((h: any) => h.node === "report:odin-fleet-position"));
+
+  const up = await call("GET", "/v1/ontology/lineage/upstream?node=metric:aircraft_avg_battery_pct", "agent");
+  assert.ok(up.json().some((h: any) => h.node === "object:Aircraft" && h.column === "batteryPct"));
+  assert.ok(up.json().some((h: any) => h.node === "table:aircraft" && h.column === "battery_pct"));
+
+  const lineage = await call("GET", "/v1/ontology/lineage?node=metric:aircraft_airborne", "agent");
+  assert.equal(lineage.json().length, 1);
+  assert.equal(lineage.json()[0].source, "object:Aircraft");
+  assert.equal(lineage.json()[0].sourceColumn, "state");
+  assert.equal(lineage.json()[0].derived, true);
+  assert.equal((await call("GET", "/v1/ontology/lineage/impact?node=object:Aircraft&maxDepth=99", "agent")).statusCode, 400);
+});
+
+test("ontology API: action surface enforces RBAC, dry-run, preconditions and hash-chained audit", async () => {
+  const actions = (await call("GET", "/v1/ontology/actions", "agent")).json();
+  assert.ok(actions.some((a: any) => a.name === "AcknowledgeAlert" && a.kind === "update"));
+  assert.ok(actions.some((a: any) => a.name === "OpenAlert" && a.kind === "create"));
+
+  // An auditor may only dry-run.
+  const ack = { acknowledgedBy: "operator:sam", acknowledgedAt: "2026-12-20T11:00:00.000Z" };
+  assert.equal((await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "auditor", { targetId: "1", params: ack })).statusCode, 403);
+  const planned = await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "auditor", { targetId: "1", params: ack, dryRun: true });
+  assert.equal(planned.statusCode, 200);
+  assert.equal(planned.json().status, "planned");
+  assert.equal(planned.json().audit.prevHash.length, 64);
+  assert.equal((await call("GET", "/v1/ontology/objects/Alert/1", "agent")).json().acknowledgedBy, undefined);
+
+  // An agent key holds the agent role and may acknowledge alerts.
+  const applied = await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "agent", { targetId: "1", params: ack });
+  assert.equal(applied.json().status, "applied");
+  assert.equal((await call("GET", "/v1/ontology/objects/Alert/1", "agent")).json().acknowledgedBy, "operator:sam");
+  // Acknowledging again fails the precondition.
+  const again = await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "operator", { targetId: "1", params: ack });
+  assert.equal(again.json().status, "precondition_failed");
+
+  // Row policy: a quarantined aircraft cannot be assigned to a mission.
+  const blocked = await call("POST", "/v1/ontology/actions/AssignAircraftToMission/execute", "operator", { targetId: "a2", params: { missionId: "m1" } });
+  assert.equal(blocked.json().status, "denied");
+  // Invalid parameters are reported, not applied.
+  const bad = await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "operator", { targetId: "1", params: { ...ack, extra: 1 } });
+  assert.equal(bad.json().status, "invalid");
+  // Unknown action type is a 400, not a 500.
+  const missing = await call("POST", "/v1/ontology/actions/NoSuchAction/execute", "operator", {});
+  assert.equal(missing.statusCode, 400);
+  assert.equal(missing.json().error, "ontology_validation_failed");
+
+  const audit = await call("GET", "/v1/ontology/audit?limit=100", "agent");
+  assert.equal(audit.statusCode, 200);
+  assert.deepEqual(audit.json().map((e: any) => e.status), ["planned", "applied", "precondition_failed", "denied", "invalid"]);
+  assert.equal(audit.json()[0].actor, `auditor:key-auditor`);
+  assert.equal((await call("GET", "/v1/ontology/audit", "operator")).statusCode, 403);
+  const verify = await call("GET", "/v1/ontology/audit/verify", "auditor");
+  assert.deepEqual(verify.json(), { ok: true, entries: 5, head: audit.json()[4].hash });
+  assert.equal((await call("GET", "/v1/ontology/audit/verify", "agent")).statusCode, 403);
+});
