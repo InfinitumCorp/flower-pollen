@@ -116,3 +116,10 @@ Definitions, instances, link instances, lineage and audit live in their own SQLi
 Any successful non-GET product request (outside `/v1/ontology`) marks the ontology dirty. The next
 `/v1/ontology/*` request re-projects the product tables first (lazy and coalesced, no background
 thread). `POST /v1/ontology/project` still forces a projection.
+
+## Link-based metric dimensions
+
+`groupBy` on a metric query accepts `LinkType.property` in addition to local properties, for example
+`{"groupBy": ["AircraftAtStation.region"]}`. The value is read from the object at the other end of the link.
+Only links that relate at most one object to each metric object are allowed (outbound `many-to-one`/`one-to-one`,
+or inbound `one-to-many`/`one-to-one`), because a to-many join would double count. Objects with no link form a `null` group.
