@@ -41,6 +41,13 @@ Summarise for the person: lead with anything critical (open critical alerts, sta
 telemetry or low battery), then missions in flight with coverage %, then the rest. Use station callsigns and aircraft
 serials, not raw ids, when you have them.
 
+## Ontology (shared business model)
+
+`fp ontology-tools` lists the governed ontology tools; `fp ontology <tool> '{"type":"Aircraft"}'` calls one (search,
+get, traverse, metrics, lineage, impact, audit). Prefer the ontology metrics over computing KPIs yourself. Executing an
+action for real (`ontology_execute_action` without `"dryRun":true`) needs the person's confirmation and `--yes`; dry-run first.
+Server roles and policies still apply.
+
 ## Safety actions
 
 The agent key can only make things **safer**. These need `--yes`:

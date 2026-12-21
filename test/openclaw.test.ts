@@ -165,3 +165,15 @@ test('databases from before the agent role are migrated and keep their keys', ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+describe('fp ontology commands', () => {
+  test('ontology call needs --yes for real actions', async () => {
+    const r = await new Promise<{ code: number; err: string }>((resolve) => {
+      execFile(process.execPath, [FP, 'ontology', 'ontology_execute_action', '{"name":"x"}'], { encoding: 'utf8', timeout: 30_000,
+        env: { ...process.env, FP_URL: 'http://127.0.0.1:1', FP_API_KEY: 'k' } },
+        (e, _o, err) => resolve({ code: e ? 1 : 0, err }));
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.err, /--yes|confirm/i);
+  });
+});
