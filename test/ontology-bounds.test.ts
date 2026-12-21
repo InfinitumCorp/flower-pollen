@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert";
+import { OntologyRegistry, OntologyValidationError, MAX_TRAVERSE_DEPTH, MAX_SEARCH_LIMIT } from "../src/ontology.ts";
+import type { ObjectType } from "../src/ontology.ts";
+
+const station: ObjectType = {
+  name: "Station",
+  primaryKey: "id",
+  properties: { id: { name: "id", type: "string", required: true } },
+  schemaVersion: 1,
+  metadata: {},
+  deprecation: { deprecated: false },
+};
+
+function reg() {
+  const r = new OntologyRegistry(":memory:");
+  r.registerObjectType(station);
+  return r;
+}
+
+test("searchObjects rejects out-of-range limit and offset", () => {
+  const r = reg();
+  assert.throws(() => r.searchObjects("Station", { limit: 0 }), OntologyValidationError);
+  assert.throws(() => r.searchObjects("Station", { limit: MAX_SEARCH_LIMIT + 1 }), OntologyValidationError);
+  assert.throws(() => r.searchObjects("Station", { offset: -1 }), OntologyValidationError);
+  assert.throws(() => r.searchObjects("Station", { limit: 1.5 }), OntologyValidationError);
+});
+
+test("traverse rejects out-of-range depth and node bounds", () => {
+  const r = reg();
+  r.upsertObject("Station", { id: "s1" });
+  assert.throws(() => r.traverse("Station", "s1", { maxDepth: 0 }), OntologyValidationError);
+  assert.throws(() => r.traverse("Station", "s1", { maxDepth: MAX_TRAVERSE_DEPTH + 1 }), OntologyValidationError);
+  assert.throws(() => r.traverse("Station", "s1", { maxNodes: 10001 }), OntologyValidationError);
+  assert.throws(() => r.traverse("Station", "s1", { links: ["NoSuchLink"] }), OntologyValidationError);
+  assert.throws(() => r.traverse("Station", "missing"), OntologyValidationError);
+  assert.deepStrictEqual(r.traverse("Station", "s1", { maxDepth: MAX_TRAVERSE_DEPTH }), []);
+});
