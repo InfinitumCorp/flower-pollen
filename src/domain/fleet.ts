@@ -188,6 +188,7 @@ export function reportDockedStatus(db: DB, actor: string, id: string,
   input: { batteryPct: number; healthPct?: number; state?: 'charging' | 'ready' | 'docked' }) {
   assertPct('batteryPct', input.batteryPct);
   if (input.healthPct !== undefined) assertPct('healthPct', input.healthPct);
+  if (input.state !== undefined && !['charging', 'ready', 'docked'].includes(input.state)) throw badRequest("state must be 'charging', 'ready' or 'docked'");
   return tx(db, () => {
     const a = getAircraftRow(db, id);
     if (!['docked', 'charging', 'ready'].includes(a.state)) throw conflict(`aircraft is ${a.state}, not docked`);

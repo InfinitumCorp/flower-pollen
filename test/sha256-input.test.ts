@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
-import { stationHeartbeat, registerAircraft, attestFirmware, recordCapture, reportFirmwareInstall, acknowledgeAlert, listFirmware, transitionAircraft, setMaintenance } from '../src/domain/fleet.ts';
+import { stationHeartbeat, registerAircraft, attestFirmware, recordCapture, reportFirmwareInstall, acknowledgeAlert, listFirmware, transitionAircraft, setMaintenance, reportDockedStatus } from '../src/domain/fleet.ts';
 
 const bad = ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), '0'.repeat(63)];
 
@@ -61,5 +61,12 @@ test('stationHeartbeat and registerAircraft reject malformed optional firmware',
   for (const fw of ['', '  ', 5, {}, 'v'.repeat(65)]) {
     assert.throws(() => stationHeartbeat(db, 'x', 's', 'online', fw as any), /firmware must be/);
     assert.throws(() => registerAircraft(db, 'x', { serial: 'S1', stationId: 's', bay: 1, firmware: fw as any }), /firmware must be/);
+  }
+});
+
+test('reportDockedStatus rejects states a station may not set (e.g. maintenance, airborne)', () => {
+  const db = openDb();
+  for (const state of ['maintenance', 'airborne', 'bogus', 5]) {
+    assert.throws(() => reportDockedStatus(db, 'x', 'a', { batteryPct: 50, state: state as any }), /state must be/);
   }
 });
