@@ -70,7 +70,7 @@ const mapView = (r: Row, extra: { occupied?: number; aircraft?: string[] } = {})
 });
 
 function mapRow(db: DB, id: string): Row {
-  const r = one(db, 'SELECT * FROM occupancy_maps WHERE id = ?', id);
+  const r = typeof id === 'string' ? one(db, 'SELECT * FROM occupancy_maps WHERE id = ?', id) : undefined;
   if (!r) throw notFound('map');
   return r;
 }

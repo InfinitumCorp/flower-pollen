@@ -50,7 +50,7 @@ function taskView(db: DB, row: Row) {
 }
 
 function taskRow(db: DB, id: string): Row {
-  const row = one(db, 'SELECT * FROM survey_tasks WHERE id = ?', id);
+  const row = typeof id === 'string' ? one(db, 'SELECT * FROM survey_tasks WHERE id = ?', id) : undefined;
   if (!row) throw notFound('survey task');
   return row;
 }
