@@ -29,6 +29,7 @@ export function createApiKey(db: DB, actor: string, name: string, role: Role, st
 
 /** Refuses to revoke the last active commander key: no other role can create keys, so it could not be undone. */
 export function revokeApiKey(db: DB, actor: string, id: string) {
+  if (typeof id !== 'string') throw new HttpError(404, 'not_found', 'active key not found');
   const target = one(db, 'SELECT role FROM api_keys WHERE id = ? AND revoked_at IS NULL', id);
   if (target?.role === 'commander'
     && !one(db, `SELECT 1 FROM api_keys WHERE role = 'commander' AND revoked_at IS NULL AND id != ?`, id)) {
@@ -41,6 +42,7 @@ export function revokeApiKey(db: DB, actor: string, id: string) {
 
 /** Issues a replacement key with the same name, role and station binding, and revokes the old one. */
 export function rotateApiKey(db: DB, actor: string, id: string) {
+  if (typeof id !== 'string') throw new HttpError(404, 'not_found', 'active key not found');
   return tx(db, () => {
     const r = one(db, 'SELECT * FROM api_keys WHERE id = ? AND revoked_at IS NULL', id);
     if (!r) throw new HttpError(404, 'not_found', 'active key not found');

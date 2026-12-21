@@ -135,7 +135,8 @@ export function listCommands(db: DB, stationId: string, afterCounter = 0, limit 
 }
 
 export function ackCommand(db: DB, actor: string, stationId: string, id: string, status: 'executed' | 'rejected', detail?: string) {
-  const r = one(db, 'SELECT * FROM station_commands WHERE id = ? AND station_id = ?', id, stationId);
+  const r = typeof id === 'string' && typeof stationId === 'string'
+    ? one(db, 'SELECT * FROM station_commands WHERE id = ? AND station_id = ?', id, stationId) : undefined;
   if (!r) throw notFound('command');
   if (r.acked_at) throw conflict('command already acknowledged');
   run(db, 'UPDATE station_commands SET acked_at = ?, ack_status = ?, ack_detail = ? WHERE id = ?', now(), status, detail ?? null, id);
