@@ -370,7 +370,8 @@ export function ingestTelemetry(db: DB, p: Principal, points: TelemetryPoint[]) 
     const ins = db.prepare('INSERT INTO telemetry (aircraft_id, mission_id, ts, lat, lon, alt_m, battery_pct) VALUES (?,?,?,?,?,?,?)');
 
     for (const pt of points) {
-      const a = one(db, 'SELECT * FROM aircraft WHERE id = ?', pt.aircraftId);
+      // A non-string id would make the SQLite binding throw and roll back the whole batch; reject just this point.
+      const a = typeof pt.aircraftId === 'string' ? one(db, 'SELECT * FROM aircraft WHERE id = ?', pt.aircraftId) : undefined;
       if (!a) { rejected.push({ aircraftId: pt.aircraftId, reason: 'unknown aircraft' }); continue; }
       if (!FLIGHT_STATES.includes(a.state)) { rejected.push({ aircraftId: pt.aircraftId, reason: `aircraft is ${a.state}` }); continue; }
       const m = a.mission_id ? getMissionRow(db, a.mission_id) : null;

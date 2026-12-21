@@ -108,3 +108,13 @@ test('a point with an out-of-range altitude is rejected at the domain layer', as
   assert.equal(res.accepted, 1);
   assert.equal(res.rejected.length, 2);
 });
+
+test('a point with a non-string aircraftId is rejected without rolling back the rest of the batch', async () => {
+  const f = await launched();
+  const id = (await f.view()).id;
+  const good = { aircraftId: id, lat: 0.004, lon: 0.006, altM: 50, batteryPct: 80 };
+  const res = ingestTelemetry(testDb, { role: 'commander', name: 'test' } as any,
+    [{ ...good, aircraftId: undefined as any }, { ...good, aircraftId: { x: 1 } as any }, good]);
+  assert.equal(res.accepted, 1);
+  assert.deepEqual(res.rejected.map((r) => r.reason), ['unknown aircraft', 'unknown aircraft']);
+});
