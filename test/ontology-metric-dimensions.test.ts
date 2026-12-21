@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert";
+import { OntologyRegistry, OntologyValidationError } from "../src/ontology.ts";
+import type { ObjectType } from "../src/ontology.ts";
+
+const t = (name: string, props: Record<string, "string" | "number" | "boolean" | "array">): ObjectType => ({
+  name,
+  primaryKey: "id",
+  properties: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { name: k, type: v, required: k === "id" }])),
+  schemaVersion: 1,
+  metadata: {},
+  deprecation: { deprecated: false },
+});
+
+function world() {
+  const r = new OntologyRegistry(":memory:");
+  r.registerObjectType(t("Station", { id: "string", region: "string", online: "boolean", tags: "array" }));
+  r.registerObjectType(t("Aircraft", { id: "string", battery: "number" }));
+  r.registerLinkType({ name: "AircraftAtStation", sourceType: "Aircraft", targetType: "Station", cardinality: "many-to-one" });
+  r.registerLinkType({ name: "StationHostsAircraft", sourceType: "Station", targetType: "Aircraft", cardinality: "one-to-many" });
+  r.registerLinkType({ name: "Peers", sourceType: "Aircraft", targetType: "Aircraft", cardinality: "many-to-many" });
+  r.upsertObject("Station", { id: "s1", region: "north", online: true });
+  r.upsertObject("Station", { id: "s2", region: "south", online: false });
+  for (const [id, b] of [["a1", 90], ["a2", 50], ["a3", 20], ["a4", 70]] as const) r.upsertObject("Aircraft", { id, battery: b });
+  r.linkObjects("AircraftAtStation", "a1", "s1");
+  r.linkObjects("AircraftAtStation", "a2", "s1");
+  r.linkObjects("AircraftAtStation", "a3", "s2");
+  r.registerMetric({ name: "avg_battery", expression: "AVG(Aircraft.battery)", governedBy: "ops", computation: { objectType: "Aircraft", aggregation: "avg", property: "battery" } });
+  return r;
+}
+
+test("link dimension groups by a related object's property (outbound to-one link)", () => {
+  const r = world();
+  const res = r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.region"] });
+  assert.deepStrictEqual(res.groupBy, ["AircraftAtStation.region"]);
+  assert.deepStrictEqual(res.groups, [
+    { key: { "AircraftAtStation.region": "north" }, value: 70, count: 2 },
+    { key: { "AircraftAtStation.region": "south" }, value: 20, count: 1 },
+    { key: { "AircraftAtStation.region": null }, value: 70, count: 1 },
+  ]);
+  r.close();
+});
+
+test("link dimension mixes with local dims, boolean targets and caller filters", () => {
+  const r = world();
+  const res = r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.online"], where: [{ property: "battery", op: "gte", value: 50 } as any] });
+  assert.deepStrictEqual(res.groups.map((g) => [g.key["AircraftAtStation.online"], g.count]), [[true, 2], [null, 1]]);
+  r.close();
+});
+
+test("link dimension rejects to-many, unknown and untouched links", () => {
+  const r = world();
+  for (const g of ["StationHostsAircraft.battery", "Peers.battery", "Nope.region", "AircraftAtStation.tags", "AircraftAtStation.missing"]) {
+    assert.throws(() => r.computeMetric("avg_battery", { groupBy: [g] }), OntologyValidationError, g);
+  }
+  r.close();
+});

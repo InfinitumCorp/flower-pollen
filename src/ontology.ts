@@ -318,7 +318,7 @@ export interface MetricResult {
 }
 
 export interface ComputeMetricOptions {
-  /** Scalar properties of the metric's object type to group by (max 3). */
+  /** Scalar properties of the metric's object type to group by (max 3), or "LinkType.property" to group by a related object's property (to-one links only). */
   groupBy?: string[];
   /** Extra filters, ANDed with the metric's governed filters (they can narrow, never widen). */
   where?: PropertyFilter[];
@@ -666,13 +666,36 @@ export class OntologyRegistry {
     const groupBy = opts.groupBy ?? [];
     const limit = opts.limit ?? MAX_METRIC_GROUPS;
     const problems: string[] = [];
+    // Each dimension is a local scalar property or "LinkType.property" resolved over a link to
+    // exactly one related object (a to-many join would double count, so it is rejected).
+    interface Dim { name: string; local: boolean; ptype: PropertyType; link?: string; ownCol?: string; otherCol?: string; otherType?: string; prop?: string }
+    const dims: Dim[] = [];
     if (!Array.isArray(groupBy) || groupBy.length > MAX_METRIC_GROUP_BY) problems.push(`groupBy takes at most ${MAX_METRIC_GROUP_BY} properties`);
     else {
       if (new Set(groupBy).size !== groupBy.length) problems.push("groupBy properties must be distinct");
       for (const g of groupBy) {
+        if (typeof g === "string" && g.includes(".")) {
+          const dot = g.indexOf(".");
+          const linkName = g.slice(0, dot);
+          const propName = g.slice(dot + 1);
+          const link = this.getLinkType(linkName);
+          if (!link) { problems.push(`cannot group by ${g}: link type ${linkName} not found`); continue; }
+          const outbound = link.sourceType === type.name;
+          if (!outbound && link.targetType !== type.name) { problems.push(`cannot group by ${g}: link ${linkName} does not touch ${type.name}`); continue; }
+          const toMany = outbound ? ["one-to-many", "many-to-many"].includes(link.cardinality) : ["many-to-one", "many-to-many"].includes(link.cardinality);
+          if (toMany) { problems.push(`cannot group by ${g}: link ${linkName} can relate several objects to one ${type.name}`); continue; }
+          const otherType = outbound ? link.targetType : link.sourceType;
+          const other = this.getObjectType(otherType);
+          const def = other && Object.hasOwn(other.properties, propName) ? other.properties[propName] : undefined;
+          if (!def) problems.push(`cannot group by ${g}: not a property of ${otherType}`);
+          else if (!["string", "number", "boolean"].includes(def.type)) problems.push(`cannot group by ${g}: ${def.type} is not groupable`);
+          else dims.push({ name: g, local: false, ptype: def.type, link: linkName, ownCol: outbound ? "source_id" : "target_id", otherCol: outbound ? "target_id" : "source_id", otherType, prop: propName });
+          continue;
+        }
         const def = typeof g === "string" && Object.hasOwn(type.properties, g) ? type.properties[g] : undefined;
         if (!def) problems.push(`cannot group by ${String(g)}: not a property of ${type.name}`);
         else if (!["string", "number", "boolean"].includes(def.type)) problems.push(`cannot group by ${g}: ${def.type} is not groupable`);
+        else dims.push({ name: g, local: true, ptype: def.type });
       }
     }
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_METRIC_GROUPS) problems.push(`limit must be an integer 1-${MAX_METRIC_GROUPS}`);
@@ -692,16 +715,20 @@ export class OntologyRegistry {
       max: `MAX(${valueExpr})`,
     }[comp.aggregation];
     const aggParams = agg.includes("?") ? [path(comp.property!)] : [];
-    const groupCols = groupBy.map((_, i) => `json_extract(properties, ?) AS g${i}`);
-    const groupParams = groupBy.map(path);
+    const groupCols = dims.map((d, i) => (d.local ? `json_extract(properties, ?) AS g${i}` : `d${i} AS g${i}`));
+    const groupParams = dims.filter((d) => d.local).map((d) => path(d.name));
+    const linkDims = dims.map((d, i) => ({ d, i })).filter((x) => !x.d.local);
+    const linkCols = linkDims.map(({ d, i }) => `, (SELECT json_extract(j.properties, ?) FROM ontology_link_instances l JOIN ontology_instances j ON j.object_type = ? AND j.instance_id = l.${d.otherCol} WHERE l.link_name = ? AND l.${d.ownCol} = inst.instance_id LIMIT 1) AS d${i}`).join("");
+    const linkParams = linkDims.flatMap(({ d }) => [path(d.prop!), d.otherType!, d.link!]);
+    const from = linkDims.length ? `(SELECT inst.object_type, inst.instance_id, inst.properties${linkCols} FROM ontology_instances inst)` : "ontology_instances";
     const select = [...groupCols, `${agg} AS v`, "COUNT(*) AS n"].join(", ");
-    const groupSql = groupBy.length ? ` GROUP BY ${groupBy.map((_, i) => `g${i}`).join(", ")} ORDER BY ${groupBy.map((_, i) => `g${i} IS NULL, g${i}`).join(", ")}` : "";
-    const rows = this.db.prepare(`SELECT ${select} FROM ontology_instances WHERE ${clauses.join(" AND ")}${groupSql} LIMIT ?`)
-      .all(...groupParams, ...aggParams, ...params, limit) as Record<string, unknown>[];
-    const fromSql = (prop: string, v: unknown) => (v === null || v === undefined ? null : type.properties[prop].type === "boolean" ? v === 1 : v);
+    const groupSql = dims.length ? ` GROUP BY ${dims.map((_, i) => `g${i}`).join(", ")} ORDER BY ${dims.map((_, i) => `g${i} IS NULL, g${i}`).join(", ")}` : "";
+    const rows = this.db.prepare(`SELECT ${select} FROM ${from} WHERE ${clauses.join(" AND ")}${groupSql} LIMIT ?`)
+      .all(...groupParams, ...aggParams, ...linkParams, ...params, limit) as Record<string, unknown>[];
+    const fromSql = (ptype: PropertyType, v: unknown) => (v === null || v === undefined ? null : ptype === "boolean" ? v === 1 : v);
     const groups: MetricGroup[] = rows.map((r) => {
       const key: Record<string, unknown> = {};
-      groupBy.forEach((g, i) => { key[g] = fromSql(g, r[`g${i}`]); });
+      dims.forEach((d, i) => { key[d.name] = fromSql(d.ptype, r[`g${i}`]); });
       const raw = r.v;
       const value = raw === null || raw === undefined ? null : typeof raw === "bigint" ? Number(raw) : (raw as number | string);
       return { key, value, count: Number(r.n) };
