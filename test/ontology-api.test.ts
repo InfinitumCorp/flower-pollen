@@ -239,3 +239,13 @@ test("ontology tool-call endpoint dispatches descriptors with the caller's own p
   const denied = await call("POST", "/v1/ontology/tools/call", "auditor", { name: "ontology_execute_action", arguments: { name: "AcknowledgeAlert", targetId: 1 } });
   assert.equal(denied.statusCode, 403);
 });
+
+test("tool descriptors: MCP format and path placeholders are declared in the input schema", async () => {
+  const mcp = (await call("GET", "/v1/ontology/tools?format=mcp", "agent")).json().tools as Record<string, unknown>[];
+  assert.ok(mcp.length > 0);
+  for (const t of mcp) assert.deepEqual(Object.keys(t).sort(), ["description", "inputSchema", "name"]);
+  const full = (await call("GET", "/v1/ontology/tools", "agent")).json().tools as { name: string; path: string; inputSchema: { properties?: Record<string, unknown> } }[];
+  for (const t of full) {
+    for (const m of t.path.matchAll(/\{(\w+)\}/g)) assert.ok(t.inputSchema.properties?.[m[1]!], `${t.name} declares ${m[1]}`);
+  }
+});

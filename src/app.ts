@@ -967,7 +967,15 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   // Re-project the product tables (stations, aircraft, missions, cells, alerts, tasks, captures, maps).
   app.post('/v1/ontology/project', async (req) => { who(req, 'commander', 'operator'); ontologyDirty = false; return projectProductData(db, ontology); });
   // MCP-style tool descriptors for AI agents (OpenClaw and other MCP clients).
-  app.get('/v1/ontology/tools', async (req) => { who(req, ...READERS); return { tools: ontologyToolDescriptors() }; });
+  app.get('/v1/ontology/tools', async (req) => {
+    who(req, ...READERS);
+    const tools = ontologyToolDescriptors();
+    // ?format=mcp returns the strict MCP tools/list shape (name, description, inputSchema only).
+    if ((req.query as { format?: string } | undefined)?.format === 'mcp') {
+      return { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+    }
+    return { tools };
+  });
   // Single tool-call entry point for agents: resolves a descriptor by name, fills the path template
   // from the arguments and re-dispatches internally with the caller's own key, so RBAC/ABAC, validation
   // and audit behave exactly as on the direct route.

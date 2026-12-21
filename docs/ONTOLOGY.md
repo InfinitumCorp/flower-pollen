@@ -132,3 +132,7 @@ name: path placeholders (`{type}`, `{id}`, `{name}`) are filled from `arguments`
 string (GET) or JSON body (POST). The call is re-dispatched internally with the caller's own API key, so roles,
 row/column policies, dry-run rules and audit behave exactly as on the direct route. The response is
 `{ tool, status, result }` with the inner HTTP status (unknown tool: 404, missing path argument: 400).
+
+### MCP tool listing
+
+`GET /v1/ontology/tools?format=mcp` returns the strict MCP `tools/list` shape (`name`, `description`, `inputSchema`); the default response also includes the REST `method` and `path` of each tool.
