@@ -10,3 +10,16 @@ test('bay must be an integer: NaN and fractional bays are rejected before the oc
     assert.throws(() => registerAircraft(db, 'x', { serial: 'A1', stationId: st.id, bay: bad }), /bay must be/);
   }
 });
+
+test('mission and aircraft reasons must be 1-500 character strings for non-HTTP callers', async () => {
+  const m = await import('../src/domain/missions.ts');
+  const db = openDb();
+  const p = { id: 'u', role: 'admin' } as never;
+  for (const bad of ['', '   ', 'x'.repeat(501), undefined, 5]) {
+    assert.throws(() => m.rejectMission(db, p, 'x', bad as never), /reason must be/);
+    assert.throws(() => m.recallMission(db, 'x', 'x', bad as never), /reason must be/);
+    assert.throws(() => m.abortMission(db, p, 'x', bad as never), /reason must be/);
+    assert.throws(() => m.returnAircraft(db, p, 'x', bad as never), /reason must be/);
+    assert.throws(() => m.markLost(db, p, 'x', bad as never), /reason must be/);
+  }
+});

@@ -122,6 +122,11 @@ export function createMission(db: DB, p: Principal, input: MissionInput) {
   });
 }
 
+/** Mirror the HTTP Reason schema (1-500 chars) so non-HTTP callers cannot store empty or non-string reasons. */
+function assertReason(reason: unknown): asserts reason is string {
+  if (typeof reason !== 'string' || reason.trim() === '' || reason.length > 500) throw badRequest('reason must be 1-500 characters');
+}
+
 export function submitMission(db: DB, p: Principal, id: string) {
   return tx(db, () => {
     const r = getMissionRow(db, id);
@@ -144,6 +149,7 @@ export function approveMission(db: DB, p: Principal, id: string) {
 }
 
 export function rejectMission(db: DB, p: Principal, id: string, reason: string) {
+  assertReason(reason);
   return tx(db, () => {
     const r = getMissionRow(db, id);
     expectStatus(r, 'pending_approval');
@@ -186,6 +192,7 @@ export function launchMission(db: DB, p: Principal, id: string) {
 
 /** Recall all aircraft. Used by operators, by full coverage, and by the duration limit. */
 export function recallMission(db: DB, actor: string, id: string, reason: string) {
+  assertReason(reason);
   return tx(db, () => {
     const r = getMissionRow(db, id);
     expectStatus(r, 'active');
@@ -197,6 +204,7 @@ export function recallMission(db: DB, actor: string, id: string, reason: string)
 }
 
 export function abortMission(db: DB, p: Principal, id: string, reason: string) {
+  assertReason(reason);
   return tx(db, () => {
     const r = getMissionRow(db, id);
     expectStatus(r, 'draft', 'pending_approval', 'approved', 'active', 'recalling');
@@ -301,6 +309,7 @@ function releaseFromMission(db: DB, aircraftId: string, to: 'returning' | 'lost'
 }
 
 export function returnAircraft(db: DB, p: Principal, aircraftId: string, reason: string) {
+  assertReason(reason);
   return tx(db, () => {
     const a = getAircraftRow(db, aircraftId);
     if (!['launching', 'airborne'].includes(a.state)) throw conflict(`aircraft is ${a.state}`);
@@ -310,6 +319,7 @@ export function returnAircraft(db: DB, p: Principal, aircraftId: string, reason:
 }
 
 export function markLost(db: DB, p: Principal, aircraftId: string, reason: string) {
+  assertReason(reason);
   return tx(db, () => {
     const a = getAircraftRow(db, aircraftId);
     requireStationScope(p, a.station_id);
