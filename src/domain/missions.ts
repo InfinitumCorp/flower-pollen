@@ -344,6 +344,8 @@ export function dock(db: DB, p: Principal, aircraftId: string, input: { stationI
 }
 
 export function markCellCovered(db: DB, p: Principal, missionId: string, cellId: number, aircraftId: string) {
+  if (!Number.isInteger(cellId) || cellId < 0) throw badRequest('cellId must be a non-negative integer');
+  if (typeof aircraftId !== 'string') throw badRequest('aircraftId must be a string');
   return tx(db, () => {
     const r = getMissionRow(db, missionId);
     expectStatus(r, 'active', 'recalling');
