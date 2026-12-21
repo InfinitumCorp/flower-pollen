@@ -136,3 +136,13 @@ row/column policies, dry-run rules and audit behave exactly as on the direct rou
 ### MCP tool listing
 
 `GET /v1/ontology/tools?format=mcp` returns the strict MCP `tools/list` shape (`name`, `description`, `inputSchema`); the default response also includes the REST `method` and `path` of each tool.
+
+## Reusing the ontology in other products
+
+The registry (`src/ontology.ts`) has no dependency on the flower-pollen domain. To reuse it elsewhere:
+
+1. Copy `src/ontology.ts` and `src/ontology-tools.ts`; they only need Node and the host app's storage handle.
+2. Write a seed module like `src/ontology-seed.ts`: register object types, link types, metrics, lineage edges and actions for that product's tables. Seeding is idempotent, so it is safe to run on every boot.
+3. Mount the `/v1/ontology/*` routes in the host API, keeping the host's authentication so RBAC/ABAC policy and the audit log apply unchanged.
+4. Expose `GET /v1/ontology/tools?format=mcp` to agents. Descriptors are generated from the registry, so new types and actions appear without agent changes.
+5. Keep the product tables as the source of truth. Project rows into ontology objects instead of duplicating them.
