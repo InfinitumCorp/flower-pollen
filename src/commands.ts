@@ -130,6 +130,7 @@ export function issueCommand(db: DB, stationId: string, kind: CommandKind,
 export function listCommands(db: DB, stationId: string, afterCounter = 0, limit = 200) {
   // A NaN cursor binds as NULL, so `counter > NULL` would silently return an empty page; fail loudly instead.
   if (!Number.isFinite(afterCounter)) throw new RangeError('afterCounter must be a finite number');
+  if (typeof stationId !== 'string') return [];
   return all(db, 'SELECT * FROM station_commands WHERE station_id = ? AND counter > ? ORDER BY counter LIMIT ?', stationId, afterCounter, safeLimit(limit))
     .map((r) => ({ body: JSON.parse(r.body) as CommandBody, sig: r.sig as string, ack: r.acked_at ? { status: r.ack_status, at: r.acked_at, detail: r.ack_detail } : null }));
 }
