@@ -5,7 +5,7 @@ import { openDb, tx } from '../src/db.ts';
 import { buildApp } from '../src/app.ts';
 import { createApiKey } from '../src/auth.ts';
 import { loadOrCreateSigner } from '../src/commands.ts';
-import { ingestTelemetry } from '../src/domain/missions.ts';
+import { ingestTelemetry, createMission } from '../src/domain/missions.ts';
 
 const area = [[0.001, 0], [0.01, 0], [0.01, 0.009], [0.001, 0.009]];
 let app: FastifyInstance;
@@ -117,4 +117,15 @@ test('a point with a non-string aircraftId is rejected without rolling back the 
     [{ ...good, aircraftId: undefined as any }, { ...good, aircraftId: { x: 1 } as any }, good]);
   assert.equal(res.accepted, 1);
   assert.deepEqual(res.rejected.map((r) => r.reason), ['unknown aircraft', 'unknown aircraft']);
+});
+
+test('createMission rejects out-of-range or non-finite limits for non-HTTP callers', async () => {
+  const f = await launched();
+  const stationId = (await call('op', 'GET', `/v1/aircraft/${(await f.view()).id}`)).stationId;
+  const base = { name: 'direct', stationId, area: area as any, noGo: [], minAltM: 10, maxAltM: 100, maxDurationS: 600, cellSizeM: 100, requestedAircraft: 1 };
+  const p = { role: 'operator', name: 'test' } as any;
+  for (const bad of [{ name: '' }, { minAltM: NaN }, { maxAltM: Infinity }, { maxAltM: 501 }, { maxDurationS: 10.5 },
+    { cellSizeM: 0 }, { requestedAircraft: 0 }]) {
+    assert.throws(() => createMission(testDb, p, { ...base, ...bad }), (e: any) => e.status === 400, JSON.stringify(bad));
+  }
 });

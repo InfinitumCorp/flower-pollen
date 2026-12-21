@@ -89,6 +89,13 @@ function expectStatus(r: Row, ...allowed: MissionStatus[]) {
 // ---------- Lifecycle: draft → pending_approval → approved → active → recalling → complete ----------
 
 export function createMission(db: DB, p: Principal, input: MissionInput) {
+  // Mirror the HTTP schema so non-HTTP callers get a clear error instead of NaN/garbage limits being stored.
+  if (typeof input.name !== 'string' || input.name.length < 1 || input.name.length > 120) throw badRequest('name must be 1-120 characters');
+  if (!Number.isFinite(input.minAltM) || input.minAltM < 0 || input.minAltM > 500) throw badRequest('minAltM must be between 0 and 500');
+  if (!Number.isFinite(input.maxAltM) || input.maxAltM < 1 || input.maxAltM > 500) throw badRequest('maxAltM must be between 1 and 500');
+  if (!Number.isInteger(input.maxDurationS) || input.maxDurationS < 60 || input.maxDurationS > 24 * 3600) throw badRequest('maxDurationS must be an integer between 60 and 86400');
+  if (!Number.isFinite(input.cellSizeM) || input.cellSizeM < 10 || input.cellSizeM > 5000) throw badRequest('cellSizeM must be between 10 and 5000');
+  if (!Number.isInteger(input.requestedAircraft) || input.requestedAircraft < 1 || input.requestedAircraft > 500) throw badRequest('requestedAircraft must be an integer between 1 and 500');
   if (input.minAltM >= input.maxAltM) throw badRequest('minAltM must be below maxAltM');
   let area: Ring, noGo: Ring[], plan: ReturnType<typeof coverageCells>;
   try {
