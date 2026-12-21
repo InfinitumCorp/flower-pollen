@@ -111,7 +111,7 @@ export const aircraftView = (r: Row) => ({
 });
 
 export function getAircraftRow(db: DB, id: string): Row {
-  const r = one(db, 'SELECT * FROM aircraft WHERE id = ?', id);
+  const r = typeof id === 'string' ? one(db, 'SELECT * FROM aircraft WHERE id = ?', id) : undefined;
   if (!r) throw notFound('aircraft');
   return r;
 }

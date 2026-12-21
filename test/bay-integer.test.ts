@@ -23,3 +23,13 @@ test('mission and aircraft reasons must be 1-500 character strings for non-HTTP 
     assert.throws(() => m.markLost(db, p, 'x', bad as never), /reason must be/);
   }
 });
+
+test('non-string mission and aircraft ids yield not-found instead of a raw driver error', async () => {
+  const m = await import('../src/domain/missions.ts');
+  const f = await import('../src/domain/fleet.ts');
+  const db = openDb();
+  for (const bad of [undefined, null, 5, {}]) {
+    assert.throws(() => m.getMission(db, bad as never), /not found/i);
+    assert.throws(() => f.getAircraft(db, bad as never), /not found/i);
+  }
+});

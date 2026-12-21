@@ -55,7 +55,7 @@ function missionView(db: DB, r: Row) {
 }
 
 function getMissionRow(db: DB, id: string): Row {
-  const r = one(db, 'SELECT * FROM missions WHERE id = ?', id);
+  const r = typeof id === 'string' ? one(db, 'SELECT * FROM missions WHERE id = ?', id) : undefined;
   if (!r) throw notFound('mission');
   return r;
 }
