@@ -52,7 +52,7 @@ export function createStation(db: DB, actor: string, input: StationInput) {
 }
 
 export function getStationRow(db: DB, id: string): Row {
-  const r = one(db, 'SELECT * FROM stations WHERE id = ?', id);
+  const r = typeof id === 'string' ? one(db, 'SELECT * FROM stations WHERE id = ?', id) : undefined;
   if (!r) throw notFound('station');
   return r;
 }
