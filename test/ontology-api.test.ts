@@ -193,3 +193,20 @@ test("ontology API: action surface enforces RBAC, dry-run, preconditions and has
   assert.deepEqual(verify.json(), { ok: true, entries: 5, head: audit.json()[4].hash });
   assert.equal((await call("GET", "/v1/ontology/audit/verify", "agent")).statusCode, 403);
 });
+
+test("ontology API: a successful product write is visible to the next ontology read without manual projection", async () => {
+  const created = await call("POST", "/v1/stations", "commander", { callsign: "LAZY-PROJ", kind: "portable", lat: 10, lon: 20, bayCount: 2 });
+  assert.equal(created.statusCode, 201);
+  const found = await call("POST", "/v1/ontology/objects/Station/search", "agent", {
+    where: [{ property: "callsign", op: "eq", value: "LAZY-PROJ" }],
+  });
+  assert.equal(found.statusCode, 200);
+  assert.equal(found.json().total, 1);
+  assert.equal(found.json().objects[0].id, created.json().id);
+
+  // A rejected write must not be required to trigger anything, and reads stay stable.
+  const bad = await call("POST", "/v1/stations", "commander", { callsign: "" });
+  assert.equal(bad.statusCode, 400);
+  const again = await call("POST", "/v1/ontology/objects/Station/search", "agent", { where: [{ property: "callsign", op: "eq", value: "LAZY-PROJ" }] });
+  assert.equal(again.json().total, 1);
+});

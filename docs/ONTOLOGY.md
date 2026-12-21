@@ -110,3 +110,9 @@ Undefined object types, links, metrics or actions return `400` with `{ error: "o
 ## Storage
 
 Definitions, instances, link instances, lineage and audit live in their own SQLite file, `${FP_DB_PATH}.ontology` (override with `FP_ONTOLOGY_PATH`). When the product DB is `:memory:` or `ENC_VOLUME_KEY` is set, the ontology stays in memory and is rebuilt from seed + projection, so nothing lands unsealed on disk. The file uses WAL and `synchronous = NORMAL` because it is rebuildable from the seed and the product tables.
+
+## Freshness of the read model
+
+Any successful non-GET product request (outside `/v1/ontology`) marks the ontology dirty. The next
+`/v1/ontology/*` request re-projects the product tables first (lazy and coalesced, no background
+thread). `POST /v1/ontology/project` still forces a projection.

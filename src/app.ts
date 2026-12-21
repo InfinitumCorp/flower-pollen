@@ -804,6 +804,19 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   app.get('/v1/ledger/verify', async (req) => { who(req, 'commander', 'auditor'); return ledger.verify(db); });
 
   // ---- Ontology (Unity Catalog style semantic layer over the fleet domain) ----
+  // Keep the read model fresh: any successful product write marks it dirty and the next ontology
+  // request re-projects first (lazy, coalesced, no background work that could outlive the DB).
+  let ontologyDirty = false;
+  app.addHook('onResponse', async (req, reply) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+    if (reply.statusCode >= 400 || req.url.startsWith('/v1/ontology')) return;
+    ontologyDirty = true;
+  });
+  app.addHook('preHandler', async (req) => {
+    if (!ontologyDirty || !req.url.startsWith('/v1/ontology') || req.url.startsWith('/v1/ontology/project')) return;
+    ontologyDirty = false;
+    try { projectProductData(db, ontology); } catch (err) { ontologyDirty = true; req.log.error({ err }, 'ontology re-projection failed'); }
+  });
   const OntologyFilter = z.object({
     property: z.string().min(1),
     op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'exists']),
@@ -952,7 +965,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
   });
   app.get('/v1/ontology/audit/verify', async (req) => { who(req, 'commander', 'auditor'); return ontology.verifyActionAudit(); });
   // Re-project the product tables (stations, aircraft, missions, cells, alerts, tasks, captures, maps).
-  app.post('/v1/ontology/project', async (req) => { who(req, 'commander', 'operator'); return projectProductData(db, ontology); });
+  app.post('/v1/ontology/project', async (req) => { who(req, 'commander', 'operator'); ontologyDirty = false; return projectProductData(db, ontology); });
   // MCP-style tool descriptors for AI agents (OpenClaw and other MCP clients).
   app.get('/v1/ontology/tools', async (req) => { who(req, ...READERS); return { tools: ontologyToolDescriptors() }; });
 
