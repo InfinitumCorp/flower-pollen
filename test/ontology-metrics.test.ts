@@ -120,6 +120,8 @@ test("registerMetric/computeMetric: validation and refusal", () => {
   assert.throws(() => r.computeMetric("fleet_avg_battery", { groupBy: ["id", "model", "station", "airborne"] }), /at most 3/);
   assert.throws(() => r.computeMetric("fleet_avg_battery", { groupBy: ["model", "model"] }), /distinct/);
   assert.throws(() => r.computeMetric("fleet_avg_battery", { limit: 0 }), /limit must be/);
+  assert.throws(() => r.computeMetric("fleet_avg_battery", { limit: 1.5 }), /limit must be/);
+  assert.throws(() => r.computeMetric("fleet_avg_battery", { limit: 1001 }), /limit must be/);
   assert.throws(() => r.computeMetric("fleet_avg_battery", { groupBy: ['model") , (SELECT 1'] }), OntologyValidationError);
 });
 
