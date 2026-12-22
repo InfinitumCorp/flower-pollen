@@ -278,3 +278,16 @@ test("ontology API: unknown link type instances are rejected", async () => {
   const res = await call("GET", "/v1/ontology/links/NoSuchLink/instances", "agent");
   assert.equal(res.statusCode, 400);
 });
+
+test("ontology API: product writes are re-projected on the next ontology read", async () => {
+  const search = async () => (await call("POST", "/v1/ontology/objects/Aircraft/search", "agent", { where: [{ property: "serial", op: "eq", value: "PL-HOOK" }] })).json();
+  await call("GET", "/v1/ontology", "agent");
+  assert.equal(JSON.stringify(await search()).includes("PL-HOOK"), false);
+
+  const st = await call("POST", "/v1/stations", "commander", { callsign: "FLOWER-HOOK", kind: "fixed", lat: 55.7, lon: 37.6, bayCount: 2 });
+  assert.equal(st.statusCode, 201);
+  const ac = await call("POST", "/v1/aircraft", "commander", { serial: "PL-HOOK", stationId: st.json().id, bay: 0 });
+  assert.equal(ac.statusCode, 201);
+
+  assert.equal(JSON.stringify(await search()).includes("PL-HOOK"), true);
+});
