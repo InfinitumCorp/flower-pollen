@@ -401,6 +401,7 @@ export interface ProjectionResult {
   links: number;
   linksAdded: number;
   linksRemoved: number;
+  objectsRemoved: number;
 }
 
 const compact = (values: Record<string, unknown>): ObjectValues => {
@@ -493,6 +494,14 @@ export function projectProductData(db: DB, registry: OntologyRegistry): Projecti
     }));
   }
 
+  // Prune ontology copies whose product row no longer exists (links go with them).
+  let objectsRemoved = 0;
+  for (const typeName of Object.keys(ids)) {
+    for (const id of registry.listObjectIds(typeName)) {
+      if (!ids[typeName].has(id) && registry.deleteObject(typeName, id)) objectsRemoved++;
+    }
+  }
+
   // Desired link instances derived from the product rows.
   const desired: Record<string, [string, string][]> = {};
   const want = (link: string, sourceId: unknown, targetId: unknown) => {
@@ -546,5 +555,5 @@ export function projectProductData(db: DB, registry: OntologyRegistry): Projecti
     }
     links += wantSet.size;
   }
-  return { objects, links, linksAdded, linksRemoved };
+  return { objects, links, linksAdded, linksRemoved, objectsRemoved };
 }

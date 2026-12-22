@@ -287,3 +287,19 @@ test("seed: definitions and projections survive a file-backed reopen", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("seed: re-projection prunes ontology objects whose product row was deleted, with their links", () => {
+  const { db, registry } = seeded();
+  assert.ok(registry.getObject("Alert", "1"));
+  assert.ok(registry.getNeighbors("Aircraft", "a1", { link: "AlertAboutAircraft" }).some((n) => n.id === "1"));
+  run(db, "DELETE FROM alerts WHERE id = ?", 1);
+  const res = projectProductData(db, registry);
+  assert.strictEqual(res.objectsRemoved, 1);
+  assert.strictEqual(registry.getObject("Alert", "1"), undefined);
+  assert.ok(!registry.listObjectIds("Alert").includes("1"));
+  assert.ok(!registry.getNeighbors("Aircraft", "a1").some((n) => n.objectType === "Alert"));
+  assert.strictEqual(projectProductData(db, registry).objectsRemoved, 0);
+  // deleteObject on a missing instance is a no-op; unknown type is rejected.
+  assert.strictEqual(registry.deleteObject("Alert", "999"), false);
+  assert.throws(() => registry.deleteObject("Nope", "x"), /not found/);
+});
