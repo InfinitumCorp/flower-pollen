@@ -188,3 +188,27 @@ test("matchesFilter mirrors search semantics", () => {
   assert.ok(matchesFilter(o, { property: "missing", op: "ne", value: 1 }));
   assert.ok(matchesFilter(o, { property: "a", op: "in", value: [1, 3] }));
 });
+
+test("actions: audit pagination and mid-chain deletion is detected", () => {
+  const dir = mkdtempSync(join(tmpdir(), "onto-audit-"));
+  try {
+    const file = join(dir, "ontology.db");
+    const r = setup(file);
+    for (const reason of ["a", "b", "c"]) r.executeAction("RecallAircraft", { actor: operator, targetId: "a1", params: { reason }, dryRun: true });
+    assert.strictEqual(r.listActionAudit({ limit: 2 }).length, 2);
+    const page = r.listActionAudit({ afterSeq: 2 });
+    assert.deepStrictEqual(page.map((e) => e.seq), [3]);
+    assert.strictEqual(r.listActionAudit({ limit: -5 }).length, 1, "limit is clamped to at least 1");
+    assert.strictEqual(r.listActionAudit({ action: "Nope" }).length, 0);
+    r.close();
+
+    const raw = new DatabaseSync(file);
+    raw.exec("DROP TRIGGER ontology_action_audit_no_delete; DELETE FROM ontology_action_audit WHERE id = 2");
+    raw.close();
+    const reopened = new OntologyRegistry(file);
+    assert.deepStrictEqual(reopened.verifyActionAudit(), { ok: false, brokenAt: 3 });
+    reopened.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
