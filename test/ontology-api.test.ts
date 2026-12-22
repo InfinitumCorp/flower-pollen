@@ -108,6 +108,7 @@ test("ontology API: projection fills the graph and agents can search, traverse a
   assert.ok(reached.includes("MissionCell:m1:1"));
   assert.ok(!reached.includes("Mission:m1"), "link filter must exclude StationRunsMission");
   assert.equal((await call("GET", "/v1/ontology/objects/Station/st1/traverse?maxDepth=11", "agent")).statusCode, 400);
+  assert.equal((await call("GET", "/v1/ontology/objects/Station/nope/traverse", "agent")).statusCode, 404);
 
   const path = await call("GET", "/v1/ontology/path?from=Station:st1&to=MissionCell:m1:1&maxDepth=4", "agent");
   assert.equal(path.statusCode, 200);
@@ -276,4 +277,17 @@ test("ontology API: link catalog and link instances are readable and authenticat
 test("ontology API: unknown link type instances are rejected", async () => {
   const res = await call("GET", "/v1/ontology/links/NoSuchLink/instances", "agent");
   assert.equal(res.statusCode, 400);
+});
+
+test("ontology API: product writes are re-projected on the next ontology read", async () => {
+  const search = async () => (await call("POST", "/v1/ontology/objects/Aircraft/search", "agent", { where: [{ property: "serial", op: "eq", value: "PL-HOOK" }] })).json();
+  await call("GET", "/v1/ontology", "agent");
+  assert.equal(JSON.stringify(await search()).includes("PL-HOOK"), false);
+
+  const st = await call("POST", "/v1/stations", "commander", { callsign: "FLOWER-HOOK", kind: "fixed", lat: 55.7, lon: 37.6, bayCount: 2 });
+  assert.equal(st.statusCode, 201);
+  const ac = await call("POST", "/v1/aircraft", "commander", { serial: "PL-HOOK", stationId: st.json().id, bay: 0 });
+  assert.equal(ac.statusCode, 201);
+
+  assert.equal(JSON.stringify(await search()).includes("PL-HOOK"), true);
 });

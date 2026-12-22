@@ -898,6 +898,7 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
       direction: z.enum(['out', 'in', 'both']).optional(),
       links: z.string().optional(),
     }).parse(req.query);
+    if (!ontology.getObject(type, id)) throw notFound(`${type} ${id}`);
     return ontology.traverse(type, id, {
       maxDepth: q.maxDepth, maxNodes: q.maxNodes, direction: q.direction,
       links: q.links ? q.links.split(',').filter(Boolean) : undefined,

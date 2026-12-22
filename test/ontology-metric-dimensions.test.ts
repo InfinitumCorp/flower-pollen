@@ -69,3 +69,15 @@ test("link dimension resolves an inbound one-to-many link from the target side",
   ]);
   r.close();
 });
+
+test("link dimension rejects duplicates and honours the group limit", () => {
+  const r = world();
+  assert.throws(
+    () => r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.region", "AircraftAtStation.region"] }),
+    OntologyValidationError,
+  );
+  const res = r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.region"], limit: 2 });
+  assert.strictEqual(res.groups.length, 2);
+  assert.deepStrictEqual(res.groups.map((g) => g.key["AircraftAtStation.region"]), ["north", "south"]);
+  assert.throws(() => r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.region"], limit: 0 }), OntologyValidationError);
+});
