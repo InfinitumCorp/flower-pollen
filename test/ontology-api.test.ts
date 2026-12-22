@@ -257,3 +257,23 @@ test("ontology API: every MCP tool descriptor maps to a registered route", async
     assert.ok(app.hasRoute({ method: t.method, url }), `${t.name}: ${t.method} ${url} is not registered`);
   }
 });
+
+test("ontology API: link catalog and link instances are readable and authenticated", async () => {
+  assert.equal((await call("GET", "/v1/ontology/links", null)).statusCode, 401);
+  assert.equal((await call("GET", "/v1/ontology/links/StationHostsAircraft/instances", null)).statusCode, 401);
+
+  const links = (await call("GET", "/v1/ontology/links", "agent")).json();
+  assert.ok(links.some((l: { name: string }) => l.name === "StationHostsAircraft"));
+
+  const res = await call("GET", "/v1/ontology/links/StationHostsAircraft/instances", "agent");
+  assert.equal(res.statusCode, 200);
+  const inst = res.json();
+  assert.equal(inst.length, 2);
+  assert.ok(inst.every((i: { sourceId: string }) => i.sourceId === "st1"));
+  assert.deepEqual(inst.map((i: { targetId: string }) => i.targetId).sort(), ["a1", "a2"]);
+});
+
+test("ontology API: unknown link type instances are rejected", async () => {
+  const res = await call("GET", "/v1/ontology/links/NoSuchLink/instances", "agent");
+  assert.equal(res.statusCode, 400);
+});
