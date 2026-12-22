@@ -150,3 +150,16 @@ test("search and traversal work after reopening a file-backed registry", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("traversal terminates on cycles and findPath honours link and direction filters", () => {
+  const r = fleet();
+  r.linkObjects("aircraft_peer", "a4", "a2"); // closes a2 -> a3 -> a4 -> a2
+  const reached = r.traverse("Aircraft", "a2", { maxDepth: 10, links: ["aircraft_peer"], direction: "out" });
+  assert.deepStrictEqual(reached.map((n) => [n.id, n.depth]), [["a3", 1], ["a4", 2]]);
+  const from = { objectType: "Aircraft", id: "a2" };
+  assert.deepStrictEqual(r.findPath(from, { objectType: "Aircraft", id: "a4" }, { links: ["aircraft_peer"], direction: "out" })?.map((p) => p.id), ["a3", "a4"]);
+  // the station link is excluded, so s1 is unreachable from a2 when only peers are followed
+  assert.strictEqual(r.findPath(from, { objectType: "Station", id: "s1" }, { links: ["aircraft_peer"] }), undefined);
+  // an unknown target is simply unreachable, not an error
+  assert.strictEqual(r.findPath(from, { objectType: "Aircraft", id: "nope" }), undefined);
+});

@@ -974,6 +974,22 @@ export class OntologyRegistry {
     return row ? JSON.parse(row.properties) : undefined;
   }
 
+  /** Primary keys of every stored instance of one object type. */
+  listObjectIds(typeName: string): string[] {
+    const rows = this.db.prepare("SELECT instance_id FROM ontology_instances WHERE object_type = ? ORDER BY instance_id").all(typeName) as { instance_id: string }[];
+    return rows.map((r) => r.instance_id);
+  }
+
+  /** Remove an object instance and every link instance touching it. Returns false if it did not exist. */
+  deleteObject(typeName: string, id: string): boolean {
+    if (!this.getObjectType(typeName)) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    this.db.prepare(`DELETE FROM ontology_link_instances WHERE rowid IN (
+      SELECT li.rowid FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
+      WHERE (l.source_type = ? AND li.source_id = ?) OR (l.target_type = ? AND li.target_id = ?))`).run(typeName, id, typeName, id);
+    const res = this.db.prepare("DELETE FROM ontology_instances WHERE object_type = ? AND instance_id = ?").run(typeName, id);
+    return Number(res.changes) > 0;
+  }
+
   /** Connect two existing objects through a registered link type, enforcing its cardinality. Idempotent. */
   linkObjects(linkName: string, sourceId: string, targetId: string): void {
     const link = this.getLinkType(linkName);

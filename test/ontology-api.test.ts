@@ -249,3 +249,11 @@ test("tool descriptors: MCP format and path placeholders are declared in the inp
     for (const m of t.path.matchAll(/\{(\w+)\}/g)) assert.ok(t.inputSchema.properties?.[m[1]!], `${t.name} declares ${m[1]}`);
   }
 });
+
+test("ontology API: every MCP tool descriptor maps to a registered route", async () => {
+  const { ontologyToolDescriptors } = await import("../src/ontology-tools.ts");
+  for (const t of ontologyToolDescriptors()) {
+    const url = t.path.replace(/\{(\w+)\}/g, ":$1");
+    assert.ok(app.hasRoute({ method: t.method, url }), `${t.name}: ${t.method} ${url} is not registered`);
+  }
+});
