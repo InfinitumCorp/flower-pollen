@@ -55,3 +55,17 @@ test("link dimension rejects to-many, unknown and untouched links", () => {
   }
   r.close();
 });
+
+test("link dimension resolves an inbound one-to-many link from the target side", () => {
+  const r = world();
+  r.linkObjects("StationHostsAircraft", "s1", "a1");
+  r.linkObjects("StationHostsAircraft", "s1", "a4");
+  r.linkObjects("StationHostsAircraft", "s2", "a3");
+  const res = r.computeMetric("avg_battery", { groupBy: ["StationHostsAircraft.region"] });
+  assert.deepStrictEqual(res.groups, [
+    { key: { "StationHostsAircraft.region": "north" }, value: 80, count: 2 },
+    { key: { "StationHostsAircraft.region": "south" }, value: 20, count: 1 },
+    { key: { "StationHostsAircraft.region": null }, value: 50, count: 1 },
+  ]);
+  r.close();
+});
