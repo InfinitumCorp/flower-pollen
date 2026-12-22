@@ -108,6 +108,7 @@ test("ontology API: projection fills the graph and agents can search, traverse a
   assert.ok(reached.includes("MissionCell:m1:1"));
   assert.ok(!reached.includes("Mission:m1"), "link filter must exclude StationRunsMission");
   assert.equal((await call("GET", "/v1/ontology/objects/Station/st1/traverse?maxDepth=11", "agent")).statusCode, 400);
+  assert.equal((await call("GET", "/v1/ontology/objects/Station/nope/traverse", "agent")).statusCode, 404);
 
   const path = await call("GET", "/v1/ontology/path?from=Station:st1&to=MissionCell:m1:1&maxDepth=4", "agent");
   assert.equal(path.statusCode, 200);
