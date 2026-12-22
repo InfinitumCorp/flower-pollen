@@ -163,3 +163,22 @@ test("traversal terminates on cycles and findPath honours link and direction fil
   // an unknown target is simply unreachable, not an error
   assert.strictEqual(r.findPath(from, { objectType: "Aircraft", id: "nope" }), undefined);
 });
+
+test("deleteObject cascades link instances and persists across reopen", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ontology-del-"));
+  try {
+    const file = join(dir, "ontology.db");
+    const r = fleet(file);
+    assert.strictEqual(r.deleteObject("Aircraft", "a1"), true);
+    assert.strictEqual(r.getObject("Aircraft", "a1"), undefined);
+    assert.ok(!r.listLinkInstances("station_aircraft").some((l) => l.targetId === "a1"));
+    assert.ok(!r.traverse("Station", "s1", { maxDepth: 3 }).some((n) => n.id === "a1"));
+    r.close();
+    const r2 = new OntologyRegistry(file);
+    assert.strictEqual(r2.getObject("Aircraft", "a1"), undefined);
+    assert.ok(!r2.listLinkInstances("station_aircraft").some((l) => l.targetId === "a1"));
+    r2.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
