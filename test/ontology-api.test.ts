@@ -291,3 +291,26 @@ test("ontology API: product writes are re-projected on the next ontology read", 
 
   assert.equal(JSON.stringify(await search()).includes("PL-HOOK"), true);
 });
+
+test("ontology tool-call endpoint: lineage, impact, action dry-run and audit work end to end", async () => {
+  const tc = async (role: string, name: string, args?: Record<string, unknown>) =>
+    (await call("POST", "/v1/ontology/tools/call", role, { name, arguments: args })).json();
+
+  const impact = await tc("agent", "ontology_impact", { node: "object:Aircraft" });
+  assert.equal(impact.status, 200);
+  assert.ok(JSON.stringify(impact.result).includes("aircraft_total"), "impact of Aircraft reaches its metrics");
+
+  const lineage = await tc("agent", "ontology_lineage", { includeDerived: "false" });
+  assert.equal(lineage.status, 200);
+  assert.ok(Array.isArray(lineage.result.edges ?? lineage.result));
+
+  const before = (await tc("agent", "ontology_audit", {})).result;
+  const beforeCount = (before as unknown[]).length;
+  const ack = { acknowledgedBy: "operator:tool", acknowledgedAt: "2026-12-20T12:00:00.000Z" };
+  const dry = await tc("auditor", "ontology_execute_action", { name: "AcknowledgeAlert", targetId: "1", params: ack, dryRun: true });
+  assert.equal(dry.status, 200);
+  assert.ok(["planned", "precondition_failed"].includes(dry.result.status));
+  const after = (await tc("agent", "ontology_audit", {})).result;
+  assert.equal((after as unknown[]).length, beforeCount + 1, "dry-run is audited");
+  assert.equal((await call("GET", "/v1/ontology/audit/verify", "auditor")).json().ok, true);
+});
