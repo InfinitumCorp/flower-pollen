@@ -182,3 +182,9 @@ test("deleteObject cascades link instances and persists across reopen", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("unlinkObjects rejects an unknown link type instead of silently returning false", () => {
+  const r = new OntologyRegistry(":memory:");
+  assert.throws(() => r.unlinkObjects("NoSuchLink", "a", "b"), OntologyValidationError);
+  r.close();
+});

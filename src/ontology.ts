@@ -1017,6 +1017,7 @@ export class OntologyRegistry {
   }
 
   unlinkObjects(linkName: string, sourceId: string, targetId: string): boolean {
+    if (!this.getLinkType(linkName)) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
     const res = this.db.prepare("DELETE FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").run(linkName, sourceId, targetId);
     return Number(res.changes) > 0;
   }
