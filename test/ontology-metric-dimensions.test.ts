@@ -88,3 +88,11 @@ test("groupBy rejects inherited/prototype names on local and link dimensions", (
     assert.throws(() => r.computeMetric("avg_battery", { groupBy: [g] }), OntologyValidationError, g);
   }
 });
+
+test("groupBy rejects non-scalar (array) properties locally and over links", () => {
+  const r = world();
+  assert.throws(() => r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.tags"] }), OntologyValidationError);
+  r.registerMetric({ name: "station_count", expression: "COUNT(Station)", governedBy: "ops", computation: { objectType: "Station", aggregation: "count" } });
+  assert.throws(() => r.computeMetric("station_count", { groupBy: ["tags"] }), /not groupable/);
+  r.close();
+});
