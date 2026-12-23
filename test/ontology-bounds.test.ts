@@ -60,3 +60,20 @@ test("traverse rejects zero, negative and non-integer maxNodes", () => {
   }
   assert.deepStrictEqual(r.traverse("Station", "s1", { maxNodes: 1 }), []);
 });
+
+test("computeMetric rejects duplicate and excessive groupBy", () => {
+  const r = new OntologyRegistry(":memory:");
+  r.registerObjectType({
+    ...station,
+    properties: {
+      id: { name: "id", type: "string", required: true },
+      a: { name: "a", type: "string", required: false },
+      b: { name: "b", type: "string", required: false },
+      c: { name: "c", type: "string", required: false },
+      d: { name: "d", type: "string", required: false },
+    },
+  });
+  r.registerMetric({ name: "n", expression: "COUNT(Station)", governedBy: "Ops", computation: { objectType: "Station", aggregation: "count" } });
+  assert.throws(() => r.computeMetric("n", { groupBy: ["a", "a"] }), OntologyValidationError);
+  assert.throws(() => r.computeMetric("n", { groupBy: ["a", "b", "c", "d"] }), OntologyValidationError);
+});
