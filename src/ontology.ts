@@ -475,6 +475,8 @@ export class OntologyRegistry {
 
   registerObjectType(obj: ObjectType): void {
     const validated = ObjectTypeSchema.parse(obj);
+    const dotted = Object.keys(validated.properties).filter((k) => k.includes("."));
+    if (dotted.length) throw new OntologyValidationError(`Invalid object type ${validated.name}`, dotted.map((k) => `property ${k} must not contain "." (reserved for link dimensions)`));
     const existing = this.db.prepare("SELECT schema_version FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number } | undefined;
     
     if (existing) {
