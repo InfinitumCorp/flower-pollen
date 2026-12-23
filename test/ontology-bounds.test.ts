@@ -51,3 +51,12 @@ test("analyzeImpact rejects non-integer and NaN maxDepth", () => {
   assert.throws(() => r.analyzeImpact("object:Station", { maxDepth: 1.5 }), OntologyValidationError);
   assert.throws(() => r.analyzeImpact("object:Station", { maxDepth: Number.NaN }), OntologyValidationError);
 });
+
+test("traverse rejects zero, negative and non-integer maxNodes", () => {
+  const r = reg();
+  r.upsertObject("Station", { id: "s1" });
+  for (const maxNodes of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(() => r.traverse("Station", "s1", { maxNodes }), OntologyValidationError);
+  }
+  assert.deepStrictEqual(r.traverse("Station", "s1", { maxNodes: 1 }), []);
+});
