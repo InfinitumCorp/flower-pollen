@@ -36,3 +36,12 @@ test("traverse rejects out-of-range depth and node bounds", () => {
   assert.throws(() => r.traverse("Station", "missing"), OntologyValidationError);
   assert.deepStrictEqual(r.traverse("Station", "s1", { maxDepth: MAX_TRAVERSE_DEPTH }), []);
 });
+
+test("lineage walks reject out-of-range maxDepth", async () => {
+  const { MAX_LINEAGE_DEPTH } = await import("../src/ontology.ts");
+  const r = reg();
+  for (const bad of [0, -1, 1.5, MAX_LINEAGE_DEPTH + 1]) {
+    assert.throws(() => r.analyzeImpact("Station", { maxDepth: bad }), OntologyValidationError);
+    assert.throws(() => r.traceUpstream("Station", { maxDepth: bad }), OntologyValidationError);
+  }
+});

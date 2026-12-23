@@ -81,3 +81,18 @@ test("link dimension rejects duplicates and honours the group limit", () => {
   assert.deepStrictEqual(res.groups.map((g) => g.key["AircraftAtStation.region"]), ["north", "south"]);
   assert.throws(() => r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.region"], limit: 0 }), OntologyValidationError);
 });
+
+test("groupBy rejects inherited/prototype names on local and link dimensions", () => {
+  const r = world();
+  for (const g of ["constructor", "__proto__", "toString", "AircraftAtStation.constructor", "AircraftAtStation.__proto__", "Nope.region"]) {
+    assert.throws(() => r.computeMetric("avg_battery", { groupBy: [g] }), OntologyValidationError, g);
+  }
+});
+
+test("groupBy rejects non-scalar (array) properties locally and over links", () => {
+  const r = world();
+  assert.throws(() => r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.tags"] }), OntologyValidationError);
+  r.registerMetric({ name: "station_count", expression: "COUNT(Station)", governedBy: "ops", computation: { objectType: "Station", aggregation: "count" } });
+  assert.throws(() => r.computeMetric("station_count", { groupBy: ["tags"] }), /not groupable/);
+  r.close();
+});
