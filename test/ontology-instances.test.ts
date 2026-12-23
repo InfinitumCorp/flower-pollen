@@ -150,3 +150,11 @@ test("objects and links survive closing and reopening a file-backed registry", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("new links to a deprecated object type are refused", () => {
+  const r = seeded();
+  r.upsertObject("Station", { id: "s1", name: "A" });
+  r.upsertObject("Aircraft", { id: "a1", battery: 90 });
+  r.registerObjectType({ ...aircraft, schemaVersion: 2, deprecation: { deprecated: true, message: "retired" } });
+  assert.throws(() => r.linkObjects("station_aircraft", "s1", "a1"), /Aircraft is deprecated/);
+});
