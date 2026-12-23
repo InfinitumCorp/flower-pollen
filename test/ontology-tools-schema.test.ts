@@ -16,3 +16,12 @@ test("tool descriptors: unique snake_case names, required fields declared, metho
     for (const r of schema.required ?? []) assert.ok(r in schema.properties, `${t.name}: required ${r} not in properties`);
   }
 });
+
+test("tool descriptors: every {placeholder} in a path is a declared input property", () => {
+  for (const t of ontologyToolDescriptors()) {
+    const props = (t.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    for (const m of t.path.matchAll(/\{(\w+)\}/g)) {
+      assert.ok(m[1] in props, `${t.name}: path placeholder ${m[1]} missing from inputSchema`);
+    }
+  }
+});
