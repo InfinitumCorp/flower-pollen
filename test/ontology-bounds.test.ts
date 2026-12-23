@@ -45,3 +45,9 @@ test("lineage walks reject out-of-range maxDepth", async () => {
     assert.throws(() => r.traceUpstream("Station", { maxDepth: bad }), OntologyValidationError);
   }
 });
+
+test("analyzeImpact rejects non-integer and NaN maxDepth", () => {
+  const r = reg();
+  assert.throws(() => r.analyzeImpact("object:Station", { maxDepth: 1.5 }), OntologyValidationError);
+  assert.throws(() => r.analyzeImpact("object:Station", { maxDepth: Number.NaN }), OntologyValidationError);
+});
