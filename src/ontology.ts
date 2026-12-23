@@ -590,6 +590,8 @@ export class OntologyRegistry {
       }
     } else if (validated.version !== undefined) {
       throw new OntologyValidationError(`Metric ${validated.name}: version needs a computation`);
+    } else if (this.getMetric(validated.name)?.computation) {
+      throw new OntologyValidationError(`Metric ${validated.name} already has a governed computation; it cannot be replaced by a documentation-only definition`);
     }
     this.db.prepare(`INSERT OR REPLACE INTO ontology_metrics 
       (name, expression, governed_by, description, computation, version) 

@@ -165,3 +165,12 @@ test("metrics persist and older ontology files are migrated", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("registerMetric: a governed computation cannot be dropped by a documentation-only re-registration", () => {
+  const r = new OntologyRegistry(":memory:");
+  r.registerObjectType({ name: "Aircraft", primaryKey: "id", properties: { id: { name: "id", type: "string", required: true }, battery: { name: "battery", type: "number", required: false } }, schemaVersion: 1, metadata: {}, deprecation: { deprecated: false } });
+  r.registerMetric({ name: "m", expression: "AVG(Aircraft.battery)", governedBy: "FleetOps", computation: { objectType: "Aircraft", aggregation: "avg", property: "battery" } });
+  assert.throws(() => r.registerMetric({ name: "m", expression: "whatever", governedBy: "FleetOps" }), /cannot be replaced by a documentation-only/);
+  assert.strictEqual(r.computeMetric("m").aggregation, "avg");
+  r.close();
+});
