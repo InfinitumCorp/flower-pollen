@@ -980,6 +980,7 @@ export class OntologyRegistry {
 
   /** Primary keys of every stored instance of one object type. */
   listObjectIds(typeName: string): string[] {
+    if (!this.getObjectType(typeName)) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
     const rows = this.db.prepare("SELECT instance_id FROM ontology_instances WHERE object_type = ? ORDER BY instance_id").all(typeName) as { instance_id: string }[];
     return rows.map((r) => r.instance_id);
   }

@@ -314,3 +314,12 @@ test("ontology tool-call endpoint: lineage, impact, action dry-run and audit wor
   assert.equal((after as unknown[]).length, beforeCount + 1, "dry-run is audited");
   assert.equal((await call("GET", "/v1/ontology/audit/verify", "auditor")).json().ok, true);
 });
+
+test("ontology API: seeded metric groups by a linked object's property over HTTP", async () => {
+  const res = await call("POST", "/v1/ontology/metrics/aircraft_total/query", "agent", { groupBy: ["StationHostsAircraft.callsign"] });
+  assert.equal(res.statusCode, 200);
+  const groups = res.json().groups as { key: Record<string, unknown>; value: number }[];
+  const g = groups.find((x) => x.key["StationHostsAircraft.callsign"] === "FLOWER-1");
+  assert.ok(g, "FLOWER-1 group present");
+  assert.equal(g!.value, 2);
+});

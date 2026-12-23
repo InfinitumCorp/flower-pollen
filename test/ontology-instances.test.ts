@@ -158,3 +158,9 @@ test("new links to a deprecated object type are refused", () => {
   r.registerObjectType({ ...aircraft, schemaVersion: 2, deprecation: { deprecated: true, message: "retired" } });
   assert.throws(() => r.linkObjects("station_aircraft", "s1", "a1"), /Aircraft is deprecated/);
 });
+
+test("listObjectIds rejects unknown object types", () => {
+  const reg = new OntologyRegistry();
+  assert.throws(() => reg.listObjectIds("Nope"), OntologyValidationError);
+  reg.close();
+});
