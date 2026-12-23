@@ -96,3 +96,8 @@ test("groupBy rejects non-scalar (array) properties locally and over links", () 
   assert.throws(() => r.computeMetric("station_count", { groupBy: ["tags"] }), /not groupable/);
   r.close();
 });
+
+test("object types reject dotted property names (reserved for link dimensions)", () => {
+  const r = new OntologyRegistry(":memory:");
+  assert.throws(() => r.registerObjectType(t("Odd", { id: "string", "a.b": "string" })), OntologyValidationError);
+});
