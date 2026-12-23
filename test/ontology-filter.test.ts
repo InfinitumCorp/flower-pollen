@@ -18,3 +18,11 @@ test("matchesFilter: in/contains/compare", () => {
   assert.equal(matchesFilter({ a: 5 }, { property: "a", op: "gte", value: 5 }), true);
   assert.equal(matchesFilter({ a: 5 }, { property: "a", op: "lt", value: "x" }), false);
 });
+
+test("matchesFilter: unknown op, string ordering, mixed types", () => {
+  assert.equal(matchesFilter({ a: 1 }, { property: "a", op: "bogus" as never, value: 1 }), false);
+  assert.equal(matchesFilter({ a: "b" }, { property: "a", op: "gt", value: "a" }), true);
+  assert.equal(matchesFilter({ a: 1 }, { property: "a", op: "gt", value: "0" }), false);
+  assert.equal(matchesFilter({ a: null }, { property: "a", op: "lte", value: 1 }), false);
+  assert.equal(matchesFilter({ a: "x" }, { property: "a", op: "contains", value: 1 }), false);
+});
