@@ -31,3 +31,11 @@ test("POST /v1/ontology/project picks up new product rows and is role-gated", as
   const obj = await app.inject({ method: "GET", url: "/v1/ontology/objects/Alert/1", headers: h("auditor") });
   assert.equal(obj.statusCode, 200);
 });
+
+test("POST /v1/ontology/project is idempotent: repeated runs yield identical results", async () => {
+  const a = await app.inject({ method: "POST", url: "/v1/ontology/project", headers: h("commander") });
+  const b = await app.inject({ method: "POST", url: "/v1/ontology/project", headers: h("commander") });
+  assert.equal(a.statusCode, 200);
+  assert.equal(b.statusCode, 200);
+  assert.deepEqual(b.json(), a.json());
+});
