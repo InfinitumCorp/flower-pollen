@@ -323,3 +323,12 @@ test("ontology API: seeded metric groups by a linked object's property over HTTP
   assert.ok(g, "FLOWER-1 group present");
   assert.equal(g!.value, 2);
 });
+
+test("ontology API: unknown metric, object type and object id are rejected cleanly", async () => {
+  const m = await call("POST", "/v1/ontology/metrics/no_such_metric/query", "agent", {});
+  assert.ok(m.statusCode >= 400 && m.statusCode < 500, `metric status ${m.statusCode}`);
+  const o = await call("GET", "/v1/ontology/objects/Aircraft/does-not-exist-xyz", "agent");
+  assert.equal(o.statusCode, 404);
+  const n = await call("GET", "/v1/ontology/objects/NoSuchType/x/neighbors", "agent");
+  assert.ok(n.statusCode >= 400 && n.statusCode < 500, `neighbors status ${n.statusCode}`);
+});
