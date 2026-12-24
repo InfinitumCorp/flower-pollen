@@ -25,3 +25,11 @@ test("tool descriptors: every {placeholder} in a path is a declared input proper
     }
   }
 });
+
+test("tool descriptors: deterministic across calls and JSON round-trip safe", () => {
+  const a = ontologyToolDescriptors();
+  const b = ontologyToolDescriptors();
+  assert.deepEqual(a, b);
+  assert.deepEqual(JSON.parse(JSON.stringify(a)), a);
+  assert.notEqual(a, b, "each call must return a fresh array so callers cannot mutate shared state");
+});
