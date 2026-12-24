@@ -51,3 +51,29 @@ test("analyzeImpact rejects non-integer and NaN maxDepth", () => {
   assert.throws(() => r.analyzeImpact("object:Station", { maxDepth: 1.5 }), OntologyValidationError);
   assert.throws(() => r.analyzeImpact("object:Station", { maxDepth: Number.NaN }), OntologyValidationError);
 });
+
+test("traverse rejects zero, negative and non-integer maxNodes", () => {
+  const r = reg();
+  r.upsertObject("Station", { id: "s1" });
+  for (const maxNodes of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(() => r.traverse("Station", "s1", { maxNodes }), OntologyValidationError);
+  }
+  assert.deepStrictEqual(r.traverse("Station", "s1", { maxNodes: 1 }), []);
+});
+
+test("computeMetric rejects duplicate and excessive groupBy", () => {
+  const r = new OntologyRegistry(":memory:");
+  r.registerObjectType({
+    ...station,
+    properties: {
+      id: { name: "id", type: "string", required: true },
+      a: { name: "a", type: "string", required: false },
+      b: { name: "b", type: "string", required: false },
+      c: { name: "c", type: "string", required: false },
+      d: { name: "d", type: "string", required: false },
+    },
+  });
+  r.registerMetric({ name: "n", expression: "COUNT(Station)", governedBy: "Ops", computation: { objectType: "Station", aggregation: "count" } });
+  assert.throws(() => r.computeMetric("n", { groupBy: ["a", "a"] }), OntologyValidationError);
+  assert.throws(() => r.computeMetric("n", { groupBy: ["a", "b", "c", "d"] }), OntologyValidationError);
+});
