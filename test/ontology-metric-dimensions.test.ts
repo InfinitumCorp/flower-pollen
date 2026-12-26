@@ -101,3 +101,15 @@ test("object types reject dotted property names (reserved for link dimensions)",
   const r = new OntologyRegistry(":memory:");
   assert.throws(() => r.registerObjectType(t("Odd", { id: "string", "a.b": "string" })), OntologyValidationError);
 });
+
+test("caller filters narrow a link-dimension metric without changing group keys", () => {
+  const r = world();
+  const res = r.computeMetric("avg_battery", {
+    groupBy: ["AircraftAtStation.region"],
+    where: [{ property: "battery", op: "gte", value: 50 }],
+  });
+  assert.deepStrictEqual(res.groups, [
+    { key: { "AircraftAtStation.region": "north" }, value: 70, count: 2 },
+    { key: { "AircraftAtStation.region": null }, value: 70, count: 1 },
+  ]);
+});
