@@ -822,6 +822,7 @@ export class OntologyRegistry {
 
   /** Stored lineage edges (oldest first), plus derived ones unless includeDerived is false. */
   listLineage(opts: { node?: string; includeDerived?: boolean } = {}): LineageRecord[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid lineage request", ["options must be an object"]);
     const rows = this.db.prepare("SELECT * FROM ontology_lineage ORDER BY id").all() as any[];
     const stored: LineageRecord[] = rows.map((r) => {
       const e: LineageRecord = { id: Number(r.id), source: r.source, target: r.target, transformation: r.transformation, timestamp: r.timestamp };
@@ -1329,6 +1330,7 @@ export class OntologyRegistry {
   }
 
   listActionAudit(opts: { afterSeq?: number; limit?: number; action?: string } = {}): AuditEntry[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid audit request", ["options must be an object"]);
     const rawLimit = Number.isFinite(opts.limit) ? Math.trunc(opts.limit as number) : 100;
     const limit = Math.min(Math.max(rawLimit, 1), MAX_SEARCH_LIMIT);
     const afterSeq = Number.isFinite(opts.afterSeq) ? Math.max(Math.trunc(opts.afterSeq as number), 0) : 0;
