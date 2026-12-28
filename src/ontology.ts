@@ -446,6 +446,12 @@ export class OntologyValidationError extends Error {
   }
 }
 
+function parseSchema<T>(schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } }, value: unknown, what: string): T {
+  const r = schema.safeParse(value);
+  if (r.success) return r.data;
+  throw new OntologyValidationError(`Invalid ${what}`, r.error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ` : "") + i.message));
+}
+
 export class OntologyRegistry {
   private db: DatabaseSync;
 
@@ -474,7 +480,7 @@ export class OntologyRegistry {
   }
 
   registerObjectType(obj: ObjectType): void {
-    const validated = ObjectTypeSchema.parse(obj);
+    const validated = parseSchema(ObjectTypeSchema, obj, "object type");
     const dotted = Object.keys(validated.properties).filter((k) => k.includes("."));
     if (dotted.length) throw new OntologyValidationError(`Invalid object type ${validated.name}`, dotted.map((k) => `property ${k} must not contain "." (reserved for link dimensions)`));
     const existing = this.db.prepare("SELECT schema_version FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number } | undefined;
@@ -531,7 +537,7 @@ export class OntologyRegistry {
   }
 
   registerLinkType(link: LinkType): void {
-    const validated = LinkTypeSchema.parse(link);
+    const validated = parseSchema(LinkTypeSchema, link, "link type");
     if (!this.getObjectType(validated.sourceType)) {
       throw new Error(`Source object type ${validated.sourceType} not found in registry`);
     }
@@ -573,7 +579,7 @@ export class OntologyRegistry {
    * is canonical: replacing it with a different one needs a higher version, and versions never go back.
    */
   registerMetric(metric: MetricDefinition): void {
-    const validated = MetricDefinitionSchema.parse(metric);
+    const validated = parseSchema(MetricDefinitionSchema, metric, "metric definition");
     const comp = validated.computation;
     let version: number | null = null;
     if (comp) {
@@ -770,7 +776,7 @@ export class OntologyRegistry {
   }
 
   addLineageEdge(edge: LineageEdge): void {
-    const validated = LineageEdgeSchema.parse(edge);
+    const validated = parseSchema(LineageEdgeSchema, edge, "lineage edge");
     const problems: string[] = [];
     this.checkLineageNode(validated.source, validated.sourceColumn, "source", problems);
     this.checkLineageNode(validated.target, validated.targetColumn, "target", problems);
@@ -900,7 +906,7 @@ export class OntologyRegistry {
   }
 
   registerActionType(action: ActionType): void {
-    const validated = ActionTypeSchema.parse(action);
+    const validated = parseSchema(ActionTypeSchema, action, "action type");
     const type = this.getObjectType(validated.targetObjectType);
     if (!type) {
       throw new Error(`Target object type ${validated.targetObjectType} not found in registry`);
