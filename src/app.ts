@@ -997,7 +997,11 @@ export function buildApp(db: DB, opts: AppOptions = {}): FastifyInstance {
     let payload: string | undefined;
     if (tool.method === 'GET') {
       const qs = new URLSearchParams();
-      for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== null) qs.set(k, String(v));
+      for (const [k, v] of Object.entries(args)) {
+        if (v === undefined || v === null) continue;
+        if (typeof v === 'object') throw badRequest(`argument ${k} must be a scalar for this tool`);
+        qs.set(k, String(v));
+      }
       if ([...qs].length) url += `?${qs}`;
     } else {
       payload = JSON.stringify(args);

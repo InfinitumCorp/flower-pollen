@@ -28,3 +28,10 @@ test("tools/call path arguments are URL-encoded and cannot escape into other rou
     assert.notEqual(res.json().ok, true);
   }
 });
+
+test("tools/call rejects non-scalar arguments on GET tools instead of sending [object Object]", async () => {
+  const res = await call("ontology_get_object", { type: "Aircraft", id: "a1", extra: { a: 1 } });
+  assert.equal(res.statusCode, 400);
+  const arr = await call("ontology_get_object", { type: "Aircraft", id: "a1", extra: [1, 2] });
+  assert.equal(arr.statusCode, 400);
+});
