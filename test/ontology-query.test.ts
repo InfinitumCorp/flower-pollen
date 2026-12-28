@@ -97,6 +97,7 @@ test("searchObjects refuses undeclared properties, mistyped values and bad pagin
   bad({ where: [{ property: "battery", op: "contains", value: 9 }] }, /contains needs/);
   bad({ where: [{ property: "battery", op: "like" as never, value: 9 }] }, /unknown filter op like/);
   bad({ orderBy: { property: "tags" } }, /array is not orderable/);
+  bad({ orderBy: { property: "battery", direction: "sideways" as never } }, /direction must be asc or desc/);
   bad({ limit: 0 }, /limit must be/);
   bad({ limit: 5000 }, /limit must be/);
   bad({ offset: -1 }, /offset must be/);

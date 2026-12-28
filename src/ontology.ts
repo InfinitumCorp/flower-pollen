@@ -661,7 +661,9 @@ export class OntologyRegistry {
    * properties and narrowed by extra filters. Callers cannot change the aggregation or remove
    * the metric's governed filters.
    */
-  computeMetric(name: string, opts: ComputeMetricOptions = {}): MetricResult {
+  computeMetric(name: string, rawOpts: ComputeMetricOptions = {}): MetricResult {
+    if (typeof rawOpts !== "object" || rawOpts === null || Array.isArray(rawOpts)) throw new OntologyValidationError(`Invalid computation request for metric ${name}`, ["options must be an object"]);
+    const opts = rawOpts;
     const metric = this.getMetric(name);
     if (!metric) throw new OntologyValidationError(`Metric ${name} not found in registry`);
     if (!metric.computation) throw new OntologyValidationError(`Metric ${name} has no computation; it is documentation-only`);
@@ -1036,6 +1038,9 @@ export class OntologyRegistry {
   /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
   getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
     const direction = opts.direction ?? "both";
+    if (direction !== "out" && direction !== "in" && direction !== "both") {
+      throw new OntologyValidationError("direction must be one of out, in, both");
+    }
     const out: Neighbor[] = [];
     const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
       FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
@@ -1057,6 +1062,7 @@ export class OntologyRegistry {
   private filterClauses(type: ObjectType, where: PropertyFilter[], problems: string[], clauses: string[], params: (string | number | null)[]): void {
     if (!Array.isArray(where)) { problems.push("where must be an array of filters"); return; }
     for (const f of where) {
+      if (typeof f !== "object" || f === null || Array.isArray(f) || typeof f.property !== "string") { problems.push("each filter must be an object with a string property"); continue; }
       const def = Object.hasOwn(type.properties, f.property) ? type.properties[f.property] : undefined;
       if (!def) { problems.push(`${f.property} is not a property of ${type.name}`); continue; }
       const scalarOk = (v: unknown) => ["string", "number", "boolean"].includes(def.type) && matchesType(v, def.type);
@@ -1117,6 +1123,7 @@ export class OntologyRegistry {
     this.filterClauses(type, opts.where ?? [], problems, clauses, params);
     let order = "instance_id ASC";
     if (opts.orderBy) {
+      if (opts.orderBy.direction !== undefined && opts.orderBy.direction !== "asc" && opts.orderBy.direction !== "desc") problems.push("orderBy.direction must be asc or desc");
       const def = Object.hasOwn(type.properties, opts.orderBy.property) ? type.properties[opts.orderBy.property] : undefined;
       if (!def) problems.push(`cannot order by ${opts.orderBy.property}: not a property of ${typeName}`);
       else if (!["string", "number", "boolean"].includes(def.type)) problems.push(`cannot order by ${opts.orderBy.property}: ${def.type} is not orderable`);
@@ -1322,9 +1329,11 @@ export class OntologyRegistry {
   }
 
   listActionAudit(opts: { afterSeq?: number; limit?: number; action?: string } = {}): AuditEntry[] {
-    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 100), 1), MAX_SEARCH_LIMIT);
+    const rawLimit = Number.isFinite(opts.limit) ? Math.trunc(opts.limit as number) : 100;
+    const limit = Math.min(Math.max(rawLimit, 1), MAX_SEARCH_LIMIT);
+    const afterSeq = Number.isFinite(opts.afterSeq) ? Math.max(Math.trunc(opts.afterSeq as number), 0) : 0;
     const rows = this.db.prepare(`SELECT * FROM ontology_action_audit WHERE id > ? AND (? IS NULL OR action_name = ?) ORDER BY id LIMIT ?`)
-      .all(Math.trunc(opts.afterSeq ?? 0), opts.action ?? null, opts.action ?? null, limit) as any[];
+      .all(afterSeq, opts.action ?? null, opts.action ?? null, limit) as any[];
     return rows.map((r) => ({
       seq: r.id, timestamp: r.timestamp, action: r.action_name, objectType: r.target_object_type, instanceId: r.instance_id ?? undefined,
       params: JSON.parse(r.parameters), actor: r.actor, dryRun: r.dry_run === 1, status: r.status, error: r.error_message ?? undefined,
