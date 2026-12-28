@@ -128,3 +128,19 @@ test("link dimension works over a self-referential many-to-one link", () => {
   assert.deepStrictEqual(res.groups.map((g) => [g.key["NodeParent.name"], g.value, g.count]), [["root", 10, 2], [null, 1, 1]]);
   r.close();
 });
+
+test("link dimension reflects unlink: object moves to the null group", () => {
+  const r = world();
+  assert.ok(r.unlinkObjects("AircraftAtStation", "a3", "s2"));
+  const res = r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.region"] });
+  const south = res.groups.find((g) => g.key["AircraftAtStation.region"] === "south");
+  assert.strictEqual(south, undefined);
+  const nul = res.groups.find((g) => g.key["AircraftAtStation.region"] === null);
+  assert.strictEqual(nul?.count, 2);
+  assert.strictEqual(nul?.value, 45);
+});
+
+test("link dimension with unknown property is rejected", () => {
+  const r = world();
+  assert.throws(() => r.computeMetric("avg_battery", { groupBy: ["AircraftAtStation.nope"] }), OntologyValidationError);
+});
