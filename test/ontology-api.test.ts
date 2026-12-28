@@ -332,3 +332,24 @@ test("ontology API: unknown metric, object type and object id are rejected clean
   const n = await call("GET", "/v1/ontology/objects/NoSuchType/x/neighbors", "agent");
   assert.ok(n.statusCode >= 400 && n.statusCode < 500, `neighbors status ${n.statusCode}`);
 });
+
+test("ontology API: audit reads are role-gated, paged and action bodies are validated", async () => {
+  // operators may not read the audit log; commander/auditor/agent may
+  assert.equal((await call("GET", "/v1/ontology/audit", "operator")).statusCode, 403);
+  assert.equal((await call("GET", "/v1/ontology/audit/verify", "agent")).statusCode, 403);
+  assert.equal((await call("GET", "/v1/ontology/audit", null)).statusCode, 401);
+  for (const role of ["commander", "auditor", "agent"]) {
+    assert.equal((await call("GET", "/v1/ontology/audit?limit=1", role)).statusCode, 200);
+  }
+  // paging parameters are bounded
+  assert.equal((await call("GET", "/v1/ontology/audit?limit=0", "commander")).statusCode, 400);
+  assert.equal((await call("GET", "/v1/ontology/audit?limit=1001", "commander")).statusCode, 400);
+  assert.equal((await call("GET", "/v1/ontology/audit?afterSeq=-1", "commander")).statusCode, 400);
+  // malformed action bodies and unknown actions are rejected without writing audit entries
+  const before = (await call("GET", "/v1/ontology/audit", "commander")).json().length;
+  assert.equal((await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "commander", { dryRun: "yes" })).statusCode, 400);
+  assert.equal((await call("POST", "/v1/ontology/actions/AcknowledgeAlert/execute", "commander", { params: [] })).statusCode, 400);
+  assert.equal((await call("POST", "/v1/ontology/actions/NoSuchAction/execute", "commander", { dryRun: true })).statusCode, 400);
+  assert.equal((await call("GET", "/v1/ontology/audit", "commander")).json().length, before);
+  assert.equal((await call("GET", "/v1/ontology/audit/verify", "commander")).json().ok, true);
+});
