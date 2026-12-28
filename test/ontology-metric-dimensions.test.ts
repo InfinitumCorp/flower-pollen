@@ -113,3 +113,18 @@ test("caller filters narrow a link-dimension metric without changing group keys"
     { key: { "AircraftAtStation.region": null }, value: 70, count: 1 },
   ]);
 });
+
+test("link dimension works over a self-referential many-to-one link", () => {
+  const r = world();
+  r.registerObjectType(t("Node", { id: "string", name: "string", load: "number" } as any));
+  r.registerLinkType({ name: "NodeParent", sourceType: "Node", targetType: "Node", cardinality: "many-to-one" });
+  r.upsertObject("Node", { id: "root", name: "root", load: 1 });
+  r.upsertObject("Node", { id: "c1", name: "c1", load: 4 });
+  r.upsertObject("Node", { id: "c2", name: "c2", load: 6 });
+  r.linkObjects("NodeParent", "c1", "root");
+  r.linkObjects("NodeParent", "c2", "root");
+  r.registerMetric({ name: "total_load", expression: "SUM(Node.load)", governedBy: "ops", computation: { objectType: "Node", aggregation: "sum", property: "load" } });
+  const res = r.computeMetric("total_load", { groupBy: ["NodeParent.name"] });
+  assert.deepStrictEqual(res.groups.map((g) => [g.key["NodeParent.name"], g.value, g.count]), [["root", 10, 2], [null, 1, 1]]);
+  r.close();
+});
