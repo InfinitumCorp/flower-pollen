@@ -169,5 +169,12 @@ export function ontologyToolDescriptors(): OntologyToolDescriptor[] {
         },
       },
     },
+    {
+      name: 'ontology_verify_audit',
+      description: 'Verify the hash chain of the ontology action audit log; reports the first broken entry if tampered.',
+      method: 'GET',
+      path: '/v1/ontology/audit/verify',
+      inputSchema: { type: 'object', properties: {} },
+    },
   ];
 }

@@ -366,3 +366,13 @@ test("ontology API: non-numeric and fractional query numbers are rejected with 4
     assert.equal((await call("GET", url, "commander")).statusCode, 400, url);
   }
 });
+
+test("ontology_verify_audit tool verifies the chain for auditors and is denied to agents", async () => {
+  const tc = async (role: string, name: string) =>
+    (await call("POST", "/v1/ontology/tools/call", role, { name, arguments: {} })).json();
+  const ok = await tc("commander", "ontology_verify_audit");
+  assert.equal(ok.status, 200);
+  assert.equal(ok.result.ok, true);
+  const denied = await tc("agent", "ontology_verify_audit");
+  assert.equal(denied.status, 403);
+});
