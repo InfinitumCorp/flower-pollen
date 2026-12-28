@@ -376,3 +376,12 @@ test("ontology_verify_audit tool verifies the chain for auditors and is denied t
   const denied = await tc("agent", "ontology_verify_audit");
   assert.equal(denied.status, 403);
 });
+
+test("ontology_upstream tool traces sources and matches the REST route", async () => {
+  const viaTool = (await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_upstream", arguments: { node: "object:Aircraft" } })).json();
+  const viaRest = (await call("GET", "/v1/ontology/lineage/upstream?node=object:Aircraft", "agent")).json();
+  assert.equal(viaTool.status, 200);
+  assert.deepEqual(viaTool.result, viaRest);
+  const bad = await call("POST", "/v1/ontology/tools/call", "agent", { name: "ontology_upstream", arguments: {} });
+  assert.equal(bad.statusCode >= 400, true);
+});

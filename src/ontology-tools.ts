@@ -133,6 +133,22 @@ export function ontologyToolDescriptors(): OntologyToolDescriptor[] {
       },
     },
     {
+      name: 'ontology_upstream',
+      description: 'Upstream trace: every source and transformation an object, field, metric or node depends on.',
+      method: 'GET',
+      path: '/v1/ontology/lineage/upstream',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          node: { type: 'string' },
+          column: { type: 'string', description: 'Field of the node to trace from' },
+          maxDepth: { type: 'integer', minimum: 1, maximum: 50 },
+          includeDerived: { type: 'string', enum: ['true', 'false'] },
+        },
+        required: ['node'],
+      },
+    },
+    {
       name: 'ontology_list_actions',
       description: 'List governed action types with their parameters, policies and preconditions.',
       method: 'GET',
