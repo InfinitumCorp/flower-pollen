@@ -1323,9 +1323,11 @@ export class OntologyRegistry {
   }
 
   listActionAudit(opts: { afterSeq?: number; limit?: number; action?: string } = {}): AuditEntry[] {
-    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 100), 1), MAX_SEARCH_LIMIT);
+    const rawLimit = Number.isFinite(opts.limit) ? Math.trunc(opts.limit as number) : 100;
+    const limit = Math.min(Math.max(rawLimit, 1), MAX_SEARCH_LIMIT);
+    const afterSeq = Number.isFinite(opts.afterSeq) ? Math.max(Math.trunc(opts.afterSeq as number), 0) : 0;
     const rows = this.db.prepare(`SELECT * FROM ontology_action_audit WHERE id > ? AND (? IS NULL OR action_name = ?) ORDER BY id LIMIT ?`)
-      .all(Math.trunc(opts.afterSeq ?? 0), opts.action ?? null, opts.action ?? null, limit) as any[];
+      .all(afterSeq, opts.action ?? null, opts.action ?? null, limit) as any[];
     return rows.map((r) => ({
       seq: r.id, timestamp: r.timestamp, action: r.action_name, objectType: r.target_object_type, instanceId: r.instance_id ?? undefined,
       params: JSON.parse(r.parameters), actor: r.actor, dryRun: r.dry_run === 1, status: r.status, error: r.error_message ?? undefined,

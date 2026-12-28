@@ -77,3 +77,10 @@ test("computeMetric rejects duplicate and excessive groupBy", () => {
   assert.throws(() => r.computeMetric("n", { groupBy: ["a", "a"] }), OntologyValidationError);
   assert.throws(() => r.computeMetric("n", { groupBy: ["a", "b", "c", "d"] }), OntologyValidationError);
 });
+
+test("listActionAudit tolerates NaN/Infinity limit and afterSeq", () => {
+  const r = reg();
+  assert.deepStrictEqual(r.listActionAudit({ limit: NaN, afterSeq: NaN }), []);
+  assert.deepStrictEqual(r.listActionAudit({ limit: Infinity, afterSeq: -Infinity }), []);
+  assert.deepStrictEqual(r.listActionAudit({ afterSeq: -5 }), []);
+});
