@@ -989,6 +989,7 @@ export class OntologyRegistry {
   }
 
   getObject(typeName: string, id: string): ObjectValues | undefined {
+    if (typeof typeName !== "string" || typeof id !== "string") return undefined;
     const row = this.db.prepare("SELECT properties FROM ontology_instances WHERE object_type = ? AND instance_id = ?").get(typeName, id) as { properties: string } | undefined;
     return row ? JSON.parse(row.properties) : undefined;
   }

@@ -12,3 +12,12 @@ test("definition getters return undefined for non-string names", () => {
   }
   o.close();
 });
+
+test("getObject returns undefined for non-string type or id", () => {
+  const o: any = new OntologyRegistry();
+  for (const bad of [undefined, null, 5, {}]) {
+    assert.equal(o.getObject(bad, "x"), undefined);
+    assert.equal(o.getObject("X", bad), undefined);
+  }
+  o.close();
+});
