@@ -1135,6 +1135,7 @@ export class OntologyRegistry {
   searchObjects(typeName: string, opts: SearchOptions = {}): SearchResult {
     const type = this.getObjectType(typeName);
     if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    if (opts === null || typeof opts !== "object" || Array.isArray(opts)) throw new OntologyValidationError("search options must be an object");
     const problems: string[] = [];
     const clauses: string[] = ["object_type = ?"];
     const params: (string | number | null)[] = [typeName];
