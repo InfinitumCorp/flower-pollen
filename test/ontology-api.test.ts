@@ -353,3 +353,16 @@ test("ontology API: audit reads are role-gated, paged and action bodies are vali
   assert.equal((await call("GET", "/v1/ontology/audit", "commander")).json().length, before);
   assert.equal((await call("GET", "/v1/ontology/audit/verify", "commander")).json().ok, true);
 });
+
+test("ontology API: non-numeric and fractional query numbers are rejected with 400", async () => {
+  for (const url of [
+    "/v1/ontology/objects/Station/st1/traverse?maxDepth=abc",
+    "/v1/ontology/objects/Station/st1/traverse?maxDepth=1.5",
+    "/v1/ontology/path?from=Station:st1&to=MissionCell:m1:1&maxDepth=abc",
+    "/v1/ontology/lineage/impact?node=object:Aircraft&maxDepth=abc",
+    "/v1/ontology/audit?limit=abc",
+    "/v1/ontology/audit?afterSeq=1.5",
+  ]) {
+    assert.equal((await call("GET", url, "commander")).statusCode, 400, url);
+  }
+});
