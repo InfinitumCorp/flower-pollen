@@ -661,7 +661,9 @@ export class OntologyRegistry {
    * properties and narrowed by extra filters. Callers cannot change the aggregation or remove
    * the metric's governed filters.
    */
-  computeMetric(name: string, opts: ComputeMetricOptions = {}): MetricResult {
+  computeMetric(name: string, rawOpts: ComputeMetricOptions = {}): MetricResult {
+    if (typeof rawOpts !== "object" || rawOpts === null || Array.isArray(rawOpts)) throw new OntologyValidationError(`Invalid computation request for metric ${name}`, ["options must be an object"]);
+    const opts = rawOpts;
     const metric = this.getMetric(name);
     if (!metric) throw new OntologyValidationError(`Metric ${name} not found in registry`);
     if (!metric.computation) throw new OntologyValidationError(`Metric ${name} has no computation; it is documentation-only`);
@@ -1060,6 +1062,7 @@ export class OntologyRegistry {
   private filterClauses(type: ObjectType, where: PropertyFilter[], problems: string[], clauses: string[], params: (string | number | null)[]): void {
     if (!Array.isArray(where)) { problems.push("where must be an array of filters"); return; }
     for (const f of where) {
+      if (typeof f !== "object" || f === null || Array.isArray(f) || typeof f.property !== "string") { problems.push("each filter must be an object with a string property"); continue; }
       const def = Object.hasOwn(type.properties, f.property) ? type.properties[f.property] : undefined;
       if (!def) { problems.push(`${f.property} is not a property of ${type.name}`); continue; }
       const scalarOk = (v: unknown) => ["string", "number", "boolean"].includes(def.type) && matchesType(v, def.type);

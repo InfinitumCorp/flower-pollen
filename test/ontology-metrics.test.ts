@@ -174,3 +174,17 @@ test("registerMetric: a governed computation cannot be dropped by a documentatio
   assert.strictEqual(r.computeMetric("m").aggregation, "avg");
   r.close();
 });
+
+test("computeMetric/searchObjects: null options and null filter entries are validation errors, not TypeErrors", () => {
+  const r = new OntologyRegistry(":memory:");
+  r.registerObjectType({ name: "Aircraft", primaryKey: "id", properties: { id: { name: "id", type: "string", required: true }, battery: { name: "battery", type: "number", required: false } }, schemaVersion: 1, metadata: {}, deprecation: { deprecated: false } });
+  r.registerMetric({ name: "m", expression: "COUNT(Aircraft)", governedBy: "FleetOps", computation: { objectType: "Aircraft", aggregation: "count" } });
+  assert.throws(() => r.computeMetric("m", null as any), OntologyValidationError);
+  assert.throws(() => r.computeMetric("m", [] as any), /options must be an object/);
+  for (const bad of [null, 5, "x", [], {}]) {
+    assert.throws(() => r.computeMetric("m", { where: [bad as any] }), OntologyValidationError);
+    assert.throws(() => r.searchObjects("Aircraft", { where: [bad as any] }), OntologyValidationError);
+  }
+  assert.strictEqual(r.computeMetric("m").groups[0].value, 0);
+  r.close();
+});
