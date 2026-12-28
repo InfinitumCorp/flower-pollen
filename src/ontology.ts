@@ -1004,6 +1004,7 @@ export class OntologyRegistry {
   /** Remove an object instance and every link instance touching it. Returns false if it did not exist. */
   deleteObject(typeName: string, id: string): boolean {
     if (!this.getObjectType(typeName)) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    if (typeof id !== "string") return false;
     this.db.prepare(`DELETE FROM ontology_link_instances WHERE rowid IN (
       SELECT li.rowid FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
       WHERE (l.source_type = ? AND li.source_id = ?) OR (l.target_type = ? AND li.target_id = ?))`).run(typeName, id, typeName, id);
@@ -1037,6 +1038,7 @@ export class OntologyRegistry {
 
   unlinkObjects(linkName: string, sourceId: string, targetId: string): boolean {
     if (!this.getLinkType(linkName)) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
+    if (typeof sourceId !== "string" || typeof targetId !== "string") return false;
     const res = this.db.prepare("DELETE FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").run(linkName, sourceId, targetId);
     return Number(res.changes) > 0;
   }
@@ -1056,6 +1058,8 @@ export class OntologyRegistry {
     if (direction !== "out" && direction !== "in" && direction !== "both") {
       throw new OntologyValidationError("direction must be one of out, in, both");
     }
+    if (opts.link !== undefined && typeof opts.link !== "string") throw new OntologyValidationError("Invalid neighbor request", ["link must be a string"]);
+    if (typeof typeName !== "string" || typeof id !== "string") return [];
     const out: Neighbor[] = [];
     const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
       FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
