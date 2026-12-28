@@ -516,6 +516,7 @@ export class OntologyRegistry {
   }
 
   getObjectType(name: string): ObjectType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_objects WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -557,6 +558,7 @@ export class OntologyRegistry {
   }
 
   getLinkType(name: string): LinkType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_links WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -614,6 +616,7 @@ export class OntologyRegistry {
   }
 
   getMetric(name: string): MetricDefinition | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_metrics WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     const out: MetricDefinition = {
@@ -952,6 +955,7 @@ export class OntologyRegistry {
   }
 
   getActionType(name: string): ActionType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_actions WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
