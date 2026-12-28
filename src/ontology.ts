@@ -880,11 +880,13 @@ export class OntologyRegistry {
 
   /** Everything downstream of a node (or one of its fields), with depth and the edge used. */
   analyzeImpact(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid lineage request", ["options must be an object"]);
     return this.walkLineage(node, opts, "down");
   }
 
   /** Everything upstream of a node (or one of its fields): its sources and transformations. */
   traceUpstream(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid lineage request", ["options must be an object"]);
     return this.walkLineage(node, opts, "up");
   }
 
@@ -1038,6 +1040,7 @@ export class OntologyRegistry {
 
   /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
   getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid neighbor request", ["options must be an object"]);
     const direction = opts.direction ?? "both";
     if (direction !== "out" && direction !== "in" && direction !== "both") {
       throw new OntologyValidationError("direction must be one of out, in, both");
@@ -1152,6 +1155,7 @@ export class OntologyRegistry {
    * shortest depth, with the path that reached it. Depth and node count are bounded.
    */
   traverse(typeName: string, id: string, opts: TraverseOptions = {}): ReachedObject[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid traversal request", ["options must be an object"]);
     const maxDepth = opts.maxDepth ?? 2;
     const maxNodes = opts.maxNodes ?? 1000;
     if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_TRAVERSE_DEPTH) {
@@ -1186,6 +1190,11 @@ export class OntologyRegistry {
 
   /** Shortest link path between two objects within maxDepth hops, or undefined if none. */
   findPath(from: { objectType: string; id: string }, to: { objectType: string; id: string }, opts: Omit<TraverseOptions, "maxNodes"> = {}): PathStep[] | undefined {
+    for (const [label, end] of [["from", from], ["to", to]] as const) {
+      if (typeof end !== "object" || end === null || typeof end.objectType !== "string" || typeof end.id !== "string") {
+        throw new OntologyValidationError("Invalid path request", [`${label} must be { objectType, id }`]);
+      }
+    }
     if (from.objectType === to.objectType && from.id === to.id) return [];
     const hit = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 })
       .find((r) => r.objectType === to.objectType && r.id === to.id);
