@@ -1178,6 +1178,7 @@ export class OntologyRegistry {
       throw new OntologyValidationError(`maxDepth must be an integer 1-${MAX_TRAVERSE_DEPTH}`);
     }
     if (!Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 10000) throw new OntologyValidationError("maxNodes must be an integer 1-10000");
+    if (opts.links !== undefined && !Array.isArray(opts.links)) throw new OntologyValidationError("Invalid traversal request", ["links must be an array of link type names"]);
     for (const l of opts.links ?? []) if (!this.getLinkType(l)) throw new OntologyValidationError(`Link type ${l} not found in registry`);
     if (!this.getObject(typeName, id)) throw new OntologyValidationError(`${typeName} ${id} not found`);
     const allowed = opts.links ? new Set(opts.links) : undefined;
