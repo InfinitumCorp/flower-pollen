@@ -146,3 +146,7 @@ The registry (`src/ontology.ts`) has no dependency on the flower-pollen domain. 
 3. Mount the `/v1/ontology/*` routes in the host API, keeping the host's authentication so RBAC/ABAC policy and the audit log apply unchanged.
 4. Expose `GET /v1/ontology/tools?format=mcp` to agents. Descriptors are generated from the registry, so new types and actions appear without agent changes.
 5. Keep the product tables as the source of truth. Project rows into ontology objects instead of duplicating them.
+
+## Lifecycle
+
+`OntologyRegistry.close()` releases the underlying store and is idempotent: calling it more than once is safe. Malformed ids, options and endpoints raise `OntologyValidationError` rather than raw `TypeError`.
