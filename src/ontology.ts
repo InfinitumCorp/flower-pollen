@@ -1359,6 +1359,7 @@ export class OntologyRegistry {
 
   listActionAudit(opts: { afterSeq?: number; limit?: number; action?: string } = {}): AuditEntry[] {
     if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid audit request", ["options must be an object"]);
+    if (opts.action !== undefined && opts.action !== null && typeof opts.action !== "string") throw new OntologyValidationError("Invalid audit request", ["action must be a string"]);
     const rawLimit = Number.isFinite(opts.limit) ? Math.trunc(opts.limit as number) : 100;
     const limit = Math.min(Math.max(rawLimit, 1), MAX_SEARCH_LIMIT);
     const afterSeq = Number.isFinite(opts.afterSeq) ? Math.max(Math.trunc(opts.afterSeq as number), 0) : 0;
