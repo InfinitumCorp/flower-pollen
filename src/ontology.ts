@@ -1387,6 +1387,10 @@ export class OntologyRegistry {
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
+
+  private closed = false;
 }
