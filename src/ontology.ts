@@ -1226,6 +1226,9 @@ export class OntologyRegistry {
     if (!action) throw new OntologyValidationError(`Action type ${name} not found in registry`);
     const type = this.getObjectType(action.targetObjectType);
     if (!type) throw new OntologyValidationError(`Object type ${action.targetObjectType} not found in registry`);
+    if (typeof req !== "object" || req === null || Array.isArray(req)) {
+      throw new OntologyValidationError(`Invalid action request for ${name}: request must be an object`);
+    }
     const kind = action.kind ?? "update";
     const dryRun = req.dryRun === true;
     const actor = req.actor ?? ({} as ActionActor);
