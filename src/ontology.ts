@@ -446,6 +446,12 @@ export class OntologyValidationError extends Error {
   }
 }
 
+function parseSchema<T>(schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } }, value: unknown, what: string): T {
+  const r = schema.safeParse(value);
+  if (r.success) return r.data;
+  throw new OntologyValidationError(`Invalid ${what}`, r.error.issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ` : "") + i.message));
+}
+
 export class OntologyRegistry {
   private db: DatabaseSync;
 
@@ -474,7 +480,7 @@ export class OntologyRegistry {
   }
 
   registerObjectType(obj: ObjectType): void {
-    const validated = ObjectTypeSchema.parse(obj);
+    const validated = parseSchema(ObjectTypeSchema, obj, "object type");
     const dotted = Object.keys(validated.properties).filter((k) => k.includes("."));
     if (dotted.length) throw new OntologyValidationError(`Invalid object type ${validated.name}`, dotted.map((k) => `property ${k} must not contain "." (reserved for link dimensions)`));
     const existing = this.db.prepare("SELECT schema_version FROM ontology_objects WHERE name = ?").get(validated.name) as { schema_version: number } | undefined;
@@ -510,6 +516,7 @@ export class OntologyRegistry {
   }
 
   getObjectType(name: string): ObjectType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_objects WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -531,7 +538,7 @@ export class OntologyRegistry {
   }
 
   registerLinkType(link: LinkType): void {
-    const validated = LinkTypeSchema.parse(link);
+    const validated = parseSchema(LinkTypeSchema, link, "link type");
     if (!this.getObjectType(validated.sourceType)) {
       throw new Error(`Source object type ${validated.sourceType} not found in registry`);
     }
@@ -551,6 +558,7 @@ export class OntologyRegistry {
   }
 
   getLinkType(name: string): LinkType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_links WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -573,7 +581,7 @@ export class OntologyRegistry {
    * is canonical: replacing it with a different one needs a higher version, and versions never go back.
    */
   registerMetric(metric: MetricDefinition): void {
-    const validated = MetricDefinitionSchema.parse(metric);
+    const validated = parseSchema(MetricDefinitionSchema, metric, "metric definition");
     const comp = validated.computation;
     let version: number | null = null;
     if (comp) {
@@ -608,6 +616,7 @@ export class OntologyRegistry {
   }
 
   getMetric(name: string): MetricDefinition | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_metrics WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     const out: MetricDefinition = {
@@ -770,7 +779,7 @@ export class OntologyRegistry {
   }
 
   addLineageEdge(edge: LineageEdge): void {
-    const validated = LineageEdgeSchema.parse(edge);
+    const validated = parseSchema(LineageEdgeSchema, edge, "lineage edge");
     const problems: string[] = [];
     this.checkLineageNode(validated.source, validated.sourceColumn, "source", problems);
     this.checkLineageNode(validated.target, validated.targetColumn, "target", problems);
@@ -822,6 +831,7 @@ export class OntologyRegistry {
 
   /** Stored lineage edges (oldest first), plus derived ones unless includeDerived is false. */
   listLineage(opts: { node?: string; includeDerived?: boolean } = {}): LineageRecord[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid lineage request", ["options must be an object"]);
     const rows = this.db.prepare("SELECT * FROM ontology_lineage ORDER BY id").all() as any[];
     const stored: LineageRecord[] = rows.map((r) => {
       const e: LineageRecord = { id: Number(r.id), source: r.source, target: r.target, transformation: r.transformation, timestamp: r.timestamp };
@@ -879,11 +889,13 @@ export class OntologyRegistry {
 
   /** Everything downstream of a node (or one of its fields), with depth and the edge used. */
   analyzeImpact(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid lineage request", ["options must be an object"]);
     return this.walkLineage(node, opts, "down");
   }
 
   /** Everything upstream of a node (or one of its fields): its sources and transformations. */
   traceUpstream(node: string, opts: LineageQueryOptions = {}): LineageHit[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid lineage request", ["options must be an object"]);
     return this.walkLineage(node, opts, "up");
   }
 
@@ -897,7 +909,7 @@ export class OntologyRegistry {
   }
 
   registerActionType(action: ActionType): void {
-    const validated = ActionTypeSchema.parse(action);
+    const validated = parseSchema(ActionTypeSchema, action, "action type");
     const type = this.getObjectType(validated.targetObjectType);
     if (!type) {
       throw new Error(`Target object type ${validated.targetObjectType} not found in registry`);
@@ -943,6 +955,7 @@ export class OntologyRegistry {
   }
 
   getActionType(name: string): ActionType | undefined {
+    if (typeof name !== "string") return undefined;
     const row = this.db.prepare("SELECT * FROM ontology_actions WHERE name = ?").get(name) as any;
     if (!row) return undefined;
     return {
@@ -976,6 +989,7 @@ export class OntologyRegistry {
   }
 
   getObject(typeName: string, id: string): ObjectValues | undefined {
+    if (typeof typeName !== "string" || typeof id !== "string") return undefined;
     const row = this.db.prepare("SELECT properties FROM ontology_instances WHERE object_type = ? AND instance_id = ?").get(typeName, id) as { properties: string } | undefined;
     return row ? JSON.parse(row.properties) : undefined;
   }
@@ -990,6 +1004,7 @@ export class OntologyRegistry {
   /** Remove an object instance and every link instance touching it. Returns false if it did not exist. */
   deleteObject(typeName: string, id: string): boolean {
     if (!this.getObjectType(typeName)) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    if (typeof id !== "string") return false;
     this.db.prepare(`DELETE FROM ontology_link_instances WHERE rowid IN (
       SELECT li.rowid FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
       WHERE (l.source_type = ? AND li.source_id = ?) OR (l.target_type = ? AND li.target_id = ?))`).run(typeName, id, typeName, id);
@@ -1023,6 +1038,7 @@ export class OntologyRegistry {
 
   unlinkObjects(linkName: string, sourceId: string, targetId: string): boolean {
     if (!this.getLinkType(linkName)) throw new OntologyValidationError(`Link type ${linkName} not found in registry`);
+    if (typeof sourceId !== "string" || typeof targetId !== "string") return false;
     const res = this.db.prepare("DELETE FROM ontology_link_instances WHERE link_name = ? AND source_id = ? AND target_id = ?").run(linkName, sourceId, targetId);
     return Number(res.changes) > 0;
   }
@@ -1037,10 +1053,13 @@ export class OntologyRegistry {
 
   /** Objects directly linked to (typeName, id), following outgoing and/or incoming links. */
   getNeighbors(typeName: string, id: string, opts: { link?: string; direction?: "out" | "in" | "both" } = {}): Neighbor[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid neighbor request", ["options must be an object"]);
     const direction = opts.direction ?? "both";
     if (direction !== "out" && direction !== "in" && direction !== "both") {
       throw new OntologyValidationError("direction must be one of out, in, both");
     }
+    if (opts.link !== undefined && typeof opts.link !== "string") throw new OntologyValidationError("Invalid neighbor request", ["link must be a string"]);
+    if (typeof typeName !== "string" || typeof id !== "string") return [];
     const out: Neighbor[] = [];
     const rows = this.db.prepare(`SELECT li.link_name, li.source_id, li.target_id, l.source_type, l.target_type
       FROM ontology_link_instances li JOIN ontology_links l ON l.name = li.link_name
@@ -1116,6 +1135,7 @@ export class OntologyRegistry {
   searchObjects(typeName: string, opts: SearchOptions = {}): SearchResult {
     const type = this.getObjectType(typeName);
     if (!type) throw new OntologyValidationError(`Object type ${typeName} not found in registry`);
+    if (opts === null || typeof opts !== "object" || Array.isArray(opts)) throw new OntologyValidationError("search options must be an object");
     const problems: string[] = [];
     const clauses: string[] = ["object_type = ?"];
     const params: (string | number | null)[] = [typeName];
@@ -1151,12 +1171,14 @@ export class OntologyRegistry {
    * shortest depth, with the path that reached it. Depth and node count are bounded.
    */
   traverse(typeName: string, id: string, opts: TraverseOptions = {}): ReachedObject[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid traversal request", ["options must be an object"]);
     const maxDepth = opts.maxDepth ?? 2;
     const maxNodes = opts.maxNodes ?? 1000;
     if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > MAX_TRAVERSE_DEPTH) {
       throw new OntologyValidationError(`maxDepth must be an integer 1-${MAX_TRAVERSE_DEPTH}`);
     }
     if (!Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 10000) throw new OntologyValidationError("maxNodes must be an integer 1-10000");
+    if (opts.links !== undefined && !Array.isArray(opts.links)) throw new OntologyValidationError("Invalid traversal request", ["links must be an array of link type names"]);
     for (const l of opts.links ?? []) if (!this.getLinkType(l)) throw new OntologyValidationError(`Link type ${l} not found in registry`);
     if (!this.getObject(typeName, id)) throw new OntologyValidationError(`${typeName} ${id} not found`);
     const allowed = opts.links ? new Set(opts.links) : undefined;
@@ -1185,6 +1207,11 @@ export class OntologyRegistry {
 
   /** Shortest link path between two objects within maxDepth hops, or undefined if none. */
   findPath(from: { objectType: string; id: string }, to: { objectType: string; id: string }, opts: Omit<TraverseOptions, "maxNodes"> = {}): PathStep[] | undefined {
+    for (const [label, end] of [["from", from], ["to", to]] as const) {
+      if (typeof end !== "object" || end === null || typeof end.objectType !== "string" || typeof end.id !== "string") {
+        throw new OntologyValidationError("Invalid path request", [`${label} must be { objectType, id }`]);
+      }
+    }
     if (from.objectType === to.objectType && from.id === to.id) return [];
     const hit = this.traverse(from.objectType, from.id, { ...opts, maxNodes: 10000 })
       .find((r) => r.objectType === to.objectType && r.id === to.id);
@@ -1200,6 +1227,9 @@ export class OntologyRegistry {
     if (!action) throw new OntologyValidationError(`Action type ${name} not found in registry`);
     const type = this.getObjectType(action.targetObjectType);
     if (!type) throw new OntologyValidationError(`Object type ${action.targetObjectType} not found in registry`);
+    if (typeof req !== "object" || req === null || Array.isArray(req)) {
+      throw new OntologyValidationError(`Invalid action request for ${name}: request must be an object`);
+    }
     const kind = action.kind ?? "update";
     const dryRun = req.dryRun === true;
     const actor = req.actor ?? ({} as ActionActor);
@@ -1329,6 +1359,8 @@ export class OntologyRegistry {
   }
 
   listActionAudit(opts: { afterSeq?: number; limit?: number; action?: string } = {}): AuditEntry[] {
+    if (typeof opts !== "object" || opts === null || Array.isArray(opts)) throw new OntologyValidationError("Invalid audit request", ["options must be an object"]);
+    if (opts.action !== undefined && opts.action !== null && typeof opts.action !== "string") throw new OntologyValidationError("Invalid audit request", ["action must be a string"]);
     const rawLimit = Number.isFinite(opts.limit) ? Math.trunc(opts.limit as number) : 100;
     const limit = Math.min(Math.max(rawLimit, 1), MAX_SEARCH_LIMIT);
     const afterSeq = Number.isFinite(opts.afterSeq) ? Math.max(Math.trunc(opts.afterSeq as number), 0) : 0;
