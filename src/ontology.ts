@@ -331,6 +331,8 @@ export const MAX_METRIC_GROUPS = 1000;
 
 export const MAX_TRAVERSE_DEPTH = 10;
 export const MAX_SEARCH_LIMIT = 1000;
+export const MAX_INSTANCE_ID_LENGTH = 512;
+export const MAX_INSTANCE_BYTES = 1_000_000;
 
 function matchesType(value: unknown, type: PropertyType): boolean {
   switch (type) {
@@ -983,8 +985,11 @@ export class OntologyRegistry {
     const problems = validateObjectValues(type, values);
     if (problems.length) throw new OntologyValidationError(`Invalid ${typeName}`, problems);
     const id = String(values[type.primaryKey]);
+    if (id.length > MAX_INSTANCE_ID_LENGTH) throw new OntologyValidationError(`Invalid ${typeName}`, [`${type.primaryKey}: exceeds ${MAX_INSTANCE_ID_LENGTH} characters`]);
+    const json = JSON.stringify(values);
+    if (Buffer.byteLength(json) > MAX_INSTANCE_BYTES) throw new OntologyValidationError(`Invalid ${typeName}`, [`object exceeds ${MAX_INSTANCE_BYTES} bytes`]);
     this.db.prepare(`INSERT INTO ontology_instances (object_type, instance_id, properties) VALUES (?, ?, ?)
-      ON CONFLICT (object_type, instance_id) DO UPDATE SET properties = excluded.properties`).run(typeName, id, JSON.stringify(values));
+      ON CONFLICT (object_type, instance_id) DO UPDATE SET properties = excluded.properties`).run(typeName, id, json);
     return id;
   }
 
