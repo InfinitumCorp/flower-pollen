@@ -1147,7 +1147,9 @@ export class OntologyRegistry {
 
     this.filterClauses(type, opts.where ?? [], problems, clauses, params);
     let order = "instance_id ASC";
-    if (opts.orderBy) {
+    if (opts.orderBy !== undefined && (opts.orderBy === null || typeof opts.orderBy !== "object" || Array.isArray(opts.orderBy) || typeof opts.orderBy.property !== "string")) {
+      problems.push("orderBy must be an object with a string property");
+    } else if (opts.orderBy) {
       if (opts.orderBy.direction !== undefined && opts.orderBy.direction !== "asc" && opts.orderBy.direction !== "desc") problems.push("orderBy.direction must be asc or desc");
       const def = Object.hasOwn(type.properties, opts.orderBy.property) ? type.properties[opts.orderBy.property] : undefined;
       if (!def) problems.push(`cannot order by ${opts.orderBy.property}: not a property of ${typeName}`);
