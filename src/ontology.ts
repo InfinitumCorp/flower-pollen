@@ -1158,7 +1158,7 @@ export class OntologyRegistry {
     const limit = opts.limit ?? 100;
     const offset = opts.offset ?? 0;
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) problems.push(`limit must be an integer 1-${MAX_SEARCH_LIMIT}`);
-    if (!Number.isInteger(offset) || offset < 0) problems.push("offset must be a non-negative integer");
+    if (!Number.isSafeInteger(offset) || offset < 0) problems.push("offset must be a non-negative integer");
     if (problems.length) throw new OntologyValidationError(`Invalid search on ${typeName}`, problems);
 
     const where = clauses.join(" AND ");
